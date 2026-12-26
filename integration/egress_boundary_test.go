@@ -93,10 +93,10 @@ func (u *usageLog) all() []gateway.UsageRecord {
 	return append([]gateway.UsageRecord(nil), u.records...)
 }
 
-// TestPhase2_EgressBoundaryGate is the Phase 2 integration gate: per-task
+// TestEgressBoundaryGate covers the egress boundary: per-task
 // consent, redacting context engine, provider registry/gateway, real
 // adapters over loopback HTTP servers, and the no-silent-escalation rule.
-func TestPhase2_EgressBoundaryGate(t *testing.T) {
+func TestEgressBoundaryGate(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	audit, err := h.bus.Subscribe("audit", eventbus.Options{Audit: true})

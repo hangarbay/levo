@@ -15,9 +15,9 @@ import (
 	"github.com/hangarbay/levo/internal/domain"
 )
 
-// TestPhase1_RunLifecycleGate is the Phase 1 integration gate: task-style run
+// TestRunLifecycleGate covers run lifecycle, events, and interrupts: task-style run
 // lifecycle over the real store, event bus, run control and orchestrator.
-func TestPhase1_RunLifecycleGate(t *testing.T) {
+func TestRunLifecycleGate(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	audit, err := h.bus.Subscribe("audit", eventbus.Options{Audit: true})

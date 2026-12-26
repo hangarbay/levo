@@ -39,10 +39,10 @@ func sendAction(body string) domain.Action {
 	}
 }
 
-// TestPhase3_PolicyExecutorGate is the Phase 3 integration gate: intent-aware
+// TestPolicyExecutorGate covers policy, executor, and driver boundaries: intent-aware
 // decisions, approval token lifecycle races, executor dispatch + postcondition
 // + checkpoints, renewal, handoff, and crash ambiguity.
-func TestPhase3_PolicyExecutorGate(t *testing.T) {
+func TestPolicyExecutorGate(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	audit, err := h.bus.Subscribe("audit", eventbus.Options{Audit: true})
@@ -246,9 +246,9 @@ func (o *overlayRecorder) Clear(context.Context, domain.TaskId) error {
 	return nil
 }
 
-// TestPhase3_OverlayGate covers the overlay + ink part of Phase 3: ephemeral
+// TestOverlayGate covers the overlay and ink surface: ephemeral
 // annotations, user ink as a pending steer note, and no execution from ink.
-func TestPhase3_OverlayGate(t *testing.T) {
+func TestOverlayGate(t *testing.T) {
 	ctx := context.Background()
 	rec := &overlayRecorder{}
 	svc := overlay.New(rec)

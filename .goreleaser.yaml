@@ -1,0 +1,66 @@
+version: 2
+
+project_name: levo
+
+builds:
+  - id: levo
+    main: ./cmd/levo
+    binary: levo
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+    mod_timestamp: '{{ .CommitTimestamp }}'
+
+archives:
+  - formats: [tar.gz]
+    name_template: 'levo-v{{ .Version }}-{{ .Os }}-{{ .Arch }}'
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - '^docs:'
+      - '^test:'
+
+brews:
+  - name: levo
+    repository:
+      owner: hangarbay
+      name: homebrew.repo
+      token: '{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}'
+    directory: Formula
+    homepage: https://github.com/hangarbay/levo
+    description: Open-source desktop control, any model
+    install: |
+      bin.install "levo"
+    test: |
+      system "#{bin}/levo", "version"
+
+nfpms:
+  - id: levo
+    package_name: levo
+    vendor: HangarBay
+    homepage: https://github.com/hangarbay/levo
+    maintainer: HangarBay
+    description: Open-source desktop control agent, any model
+    license: Apache-2.0
+    formats:
+      - rpm
+    bindir: /usr/bin

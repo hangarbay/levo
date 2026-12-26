@@ -69,7 +69,7 @@ func newModelServer(t *testing.T, responses ...string) *modelServer {
 
 func (m *modelServer) URL() string { return m.srv.URL }
 
-type phase4 struct {
+type agentFixture struct {
 	h      *harness
 	audit  *audit.Log
 	drv    *fakedriver.Driver
@@ -78,7 +78,7 @@ type phase4 struct {
 	orch   *orchestrator.Orchestrator
 }
 
-func newPhase4(t *testing.T, responses ...string) *phase4 {
+func newAgentFixture(t *testing.T, responses ...string) *agentFixture {
 	t.Helper()
 	h := newHarness(t)
 	ctx := context.Background()
@@ -104,7 +104,7 @@ func newPhase4(t *testing.T, responses ...string) *phase4 {
 	})
 	orch := orchestrator.New(h.st, h.bus, h.ctl, consents, h.clock)
 	orch.SetLoop(runner)
-	return &phase4{h: h, audit: alog, drv: drv, policy: pol, runner: runner, orch: orch}
+	return &agentFixture{h: h, audit: alog, drv: drv, policy: pol, runner: runner, orch: orch}
 }
 
 func waitFor(t *testing.T, cond func() bool, what string) {
@@ -123,7 +123,7 @@ const (
 	emptyPlan = `{"actions":[]}`
 )
 
-func (p *phase4) queueEditFlow() {
+func (p *agentFixture) queueEditFlow() {
 	// step 1 observe (proposal), review re-observe (must match), executor
 	// postcondition observation, step 2 observe.
 	p.drv.PushObservation(drvObs("screen-1", "ax-1", p.h.clock.Unix()))
@@ -132,15 +132,15 @@ func (p *phase4) queueEditFlow() {
 	p.drv.PushObservation(drvObs("screen-2", "ax-1", p.h.clock.Unix()))
 }
 
-func (p *phase4) taskID(id string) *domain.TaskId { t := domain.TaskId(id); return &t }
+func (p *agentFixture) taskID(id string) *domain.TaskId { t := domain.TaskId(id); return &t }
 
 func eventbusOptions() eventbus.Options { return eventbus.Options{Audit: true} }
 
-// TestPhase4_CLIInteractiveGate is the Phase 4 integration gate: CLI drives a
+// TestCLIInteractiveApproval covers the agent loop with the CLI: CLI drives a
 // real run through the agent loop, local adapter, gateway, policy, executor,
 // fake OS driver, audit log and orchestrator, with a human approving a review.
-func TestPhase4_CLIInteractiveGate(t *testing.T) {
-	f := newPhase4(t, editPlan, emptyPlan)
+func TestCLIInteractiveApproval(t *testing.T) {
+	f := newAgentFixture(t, editPlan, emptyPlan)
 	f.queueEditFlow()
 	var out bytes.Buffer
 	app := &cli.App{In: strings.NewReader("approve\n"), Out: &out, Loop: f.runner, Orch: f.orch, Ctl: f.h.ctl, Interactive: true}
@@ -183,8 +183,8 @@ func TestPhase4_CLIInteractiveGate(t *testing.T) {
 	}
 }
 
-func TestPhase4_NonInteractiveFailsClosed(t *testing.T) {
-	f := newPhase4(t, editPlan)
+func TestCLINonInteractiveFailsClosed(t *testing.T) {
+	f := newAgentFixture(t, editPlan)
 	f.drv.PushObservation(drvObs("screen-1", "ax-1", f.h.clock.Unix()))
 	f.drv.PushObservation(drvObs("screen-1", "ax-1", f.h.clock.Unix()))
 	var out bytes.Buffer
@@ -204,8 +204,8 @@ func TestPhase4_NonInteractiveFailsClosed(t *testing.T) {
 	}
 }
 
-func TestPhase4_DriftAtReviewFailsClosed(t *testing.T) {
-	f := newPhase4(t, editPlan)
+func TestDriftAtReviewFailsClosed(t *testing.T) {
+	f := newAgentFixture(t, editPlan)
 	ctx := context.Background()
 	runID, err := f.orch.Start(ctx, startCommand("edit the sheet", localZone(), f.taskID("task-drift")))
 	if err != nil {
@@ -230,7 +230,7 @@ func TestPhase4_DriftAtReviewFailsClosed(t *testing.T) {
 	}
 }
 
-func TestPhase4_InterruptionAuditMemoryGate(t *testing.T) {
+func TestInterruptionAuditMemoryGate(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	auditCh, _ := h.bus.Subscribe("audit-int", eventbusOptions())

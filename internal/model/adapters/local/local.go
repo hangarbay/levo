@@ -22,6 +22,8 @@ type Config struct {
 	BaseURL      string // e.g. http://127.0.0.1:11434
 	Capabilities []domain.Capability
 	ContextLimit int
+	// Timeout for provider calls; zero uses 120s.
+	Timeout time.Duration
 	// Now returns Unix seconds; nil uses time.Now.
 	Now func() int64
 }
@@ -32,6 +34,14 @@ type Adapter struct {
 	cfg    Config
 	client *http.Client
 	now    func() int64
+}
+
+// timeoutOrDefault returns cfg.Timeout or the 120s default.
+func (c Config) timeoutOrDefault() time.Duration {
+	if c.Timeout > 0 {
+		return c.Timeout
+	}
+	return 120 * time.Second
 }
 
 // IsLoopbackURL reports whether raw URL points at a loopback host.
@@ -91,7 +101,7 @@ func New(cfg Config) (*Adapter, error) {
 		cfg: cfg,
 		client: &http.Client{
 			Transport: transport,
-			Timeout:   120 * time.Second,
+			Timeout:   cfg.timeoutOrDefault(),
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

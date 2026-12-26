@@ -167,21 +167,23 @@ checks for the review sheet (keyboard order, screen-reader order).
   threat-model review against the security requirements (injection boundary, scrubber,
   keychain, consent).
 
-## Integration gate per phase
+## Integration gates
 
-Each phase ships an end-to-end gate under `integration/` (build tag
+Each component ships an end-to-end gate under `integration/` (build tag
 `integration`, run by `make integTest` / `go test -race -tags=integration
 ./integration/...`) wired from real packages, loopback HTTP fake providers,
-the fake OS driver, and a temp SQLite store:
+the fake OS driver, and a temp SQLite store. Gates are named by component, not
+by delivery phase:
 
-| Phase | Gate | What it proves |
-|-------|------|----------------|
-| 1 | `TestPhase1_RunLifecycleGate` | Start (checkpoint before loop, TaskStarted), steer invalidates pending tokens, pause/resume, budget pause needs the specific-limit adjustment, cancel emits RunEnded and releases audit protection |
-| 2 | `TestPhase2_EgressBoundaryGate` | Per-task consent gates a CloudOptIn start; password never enters a cloud extract; local-only never calls cloud; consent missing/revoked refuses with ConsentRequested; provider sees only the redacted extract; 5-minute probe TTL re-probes and fails closed; consent expires with the task; usage recorded per auth mode |
-| 3 | `TestPhase3_PolicyExecutorGate` | Intent-aware decisions; issue -> re-observe -> consume -> inject -> postcondition -> checkpoint; handle replay refused; drift invalidates; renew two-step (stale observation refused, old handle dead, new handle bound to current state); handoff; crash between consume and dispatch is ambiguous and never replayed; unsupported kind does not consume the token |
-| 4 | `TestPhase4_CLIInteractiveGate`, `TestPhase4_NonInteractiveFailsClosed`, `TestPhase4_DriftAtReviewFailsClosed`, `TestPhase4_InterruptionAuditMemoryGate` | Agent loop + CLI: model proposes an edit, human approves with full content, executor acts once, audit trail TaskStarted/ApprovalRequested/TokenConsumed/RunEnded; non-interactive fails closed; drift at review fails closed; held input pauses + invalidates; audit delete-at-task-end wins; persistent memory continuity/isolation |
-| 5 | `TestPhase5_LocalAPIGate` | Wired app behind token-protected HTTP API: start, step, full review content, approve, execute once, complete, cancel; unauthenticated calls refused; embedded local UI served |
-| 6 | planned | Failure injection and packaging smoke tests |
+| Gate | What it proves |
+|------|----------------|
+| `TestRunLifecycleGate` | Start (checkpoint before loop, TaskStarted), steer invalidates pending tokens, pause/resume, budget pause needs the specific-limit adjustment, cancel emits RunEnded and releases audit protection |
+| `TestEgressBoundaryGate` | Per-task consent gates a CloudOptIn start; password never enters a cloud extract; local-only never calls cloud; consent missing/revoked refuses with ConsentRequested; provider sees only the redacted extract; 5-minute probe TTL re-probes and fails closed; consent expires with the task; usage recorded per auth mode |
+| `TestPolicyExecutorGate` | Intent-aware decisions; issue -> re-observe -> consume -> inject -> postcondition -> checkpoint; handle replay refused; drift invalidates; renew two-step (stale observation refused, old handle dead, new handle bound to current state); handoff; crash between consume and dispatch is ambiguous and never replayed; unsupported kind does not consume the token |
+| `TestOverlayGate` | Ephemeral annotations, user ink as a pending steer note, and no execution from ink |
+| `TestCLIInteractiveApproval`, `TestCLINonInteractiveFailsClosed`, `TestDriftAtReviewFailsClosed`, `TestInterruptionAuditMemoryGate` | Agent loop + CLI: model proposes an edit, human approves with full content, executor acts once, audit trail TaskStarted/ApprovalRequested/TokenConsumed/RunEnded; non-interactive fails closed; drift at review fails closed; held input pauses + invalidates; audit delete-at-task-end wins; persistent memory continuity/isolation |
+| `TestLocalAPIGate` | Wired app behind token-protected HTTP API: start, step, full review content, approve, execute once, complete, cancel; unauthenticated calls refused; embedded local UI served |
+| `TestFailureInjectionGate` | Provider timeout fails closed with `ErrProviderUnavailable` and no action; permission revoked mid-run returns `ErrPermissionMissing`, suppresses injection, and recovers after re-grant; credential broker propagates vault store/load/delete failures without issuing handles or retaining/echoing secrets. Paired with the scrubber fuzz target (`FuzzScrub`) and the randomized token lifecycle property test (`TestPolicy_TokenLifecycleProperty`) |
 
 ## Testing strategy
 

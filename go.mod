@@ -15,14 +15,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
-
-// Pinned to versions available in the local module cache; drop these when the
-// proxy is reachable and upstream versions resolve normally.
-replace (
-	github.com/ncruces/go-strftime => github.com/ncruces/go-strftime v1.1.0
-	golang.org/x/mod => golang.org/x/mod v0.42.0
-	golang.org/x/sync => golang.org/x/sync v0.25.0
-	golang.org/x/sys => golang.org/x/sys v0.49.0
-	golang.org/x/tools => golang.org/x/tools v0.52.0
-	modernc.org/libc => modernc.org/libc v1.78.0
-)

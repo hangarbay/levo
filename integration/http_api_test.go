@@ -44,10 +44,10 @@ func apiCall(t *testing.T, method, url, token string, body any) (int, map[string
 	return resp.StatusCode, out
 }
 
-// TestPhase5_LocalAPIGate is the Phase 5 integration gate: the wired app
+// TestLocalAPIGate covers the local HTTP API: the wired app
 // behind the token-protected HTTP API, driven from start to review, approve,
 // execute and completion against a scripted local model server.
-func TestPhase5_LocalAPIGate(t *testing.T) {
+func TestLocalAPIGate(t *testing.T) {
 	ctx := context.Background()
 	model := newModelServer(t, editPlan, emptyPlan)
 	drv := fakedriver.New()

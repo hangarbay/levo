@@ -139,6 +139,9 @@ func (d *Driver) RequestPermission(_ context.Context, p driver.Permission) (driv
 func (d *Driver) Observe(_ context.Context, req driver.ObserveRequest) (driver.Observation, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if st := d.perms[driver.PermissionAccessibility]; st != driver.PermissionGranted {
+		return driver.Observation{}, driver.ErrPermissionMissing
+	}
 	if len(d.observations) == 0 {
 		return driver.Observation{}, driver.ErrCaptureUnavailable
 	}
