@@ -47,6 +47,11 @@ that enforces it.
   rotated via the same opaque handle. Cloud requests from that adapter require
   the same per-task consent and send only the redacted extract.
 
+- Local screenshot attachments stay on-device and are sent only when the
+  selected local provider declares Vision and the user leaves the Screen
+  toggle on; cloud screenshots require explicit ScreenFrames consent for the
+  task and redacted context consent.
+
 ## Egress and the scrubber
 
 - `internal/core/context` builds the model input and, for cloud-bound calls,

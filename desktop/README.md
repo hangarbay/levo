@@ -66,10 +66,13 @@ setup wizard: Connect → Model → Permissions → Ready. The wizard is reachab
 anytime from the **Setup** button in the top bar and walks through connecting
 the local Levo service, choosing the model provider (including ChatGPT
 sign-in or a cloud API key), and granting macOS permissions. A single
-SkyDive-style task prompt sits at the top: submitting it runs the task
-automatically until completion, review, budget pause, or an error. Cloud runs
-can optionally request screen frames; screen pixels are sent only after
-explicit ScreenFrames consent, and only to a provider that declares Vision.
+floating SkyDive-style prompt sits at the top: submitting it runs the task
+automatically until completion, review, budget pause, or an error. The privacy
+badge follows the configured provider (On-device for local, Cloud with per-task
+consent for cloud) instead of asking you to choose a zone each time. When the
+provider declares Vision, the Screen toggle attaches the screenshot: local
+pixels stay on-device; cloud pixels are sent only after explicit ScreenFrames
+consent.
 
 
 

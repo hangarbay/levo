@@ -461,6 +461,7 @@ describe("global fetch receiver and model API", () => {
             auth_mode: "LocalSocket",
             has_credential: false,
             consent_required: false,
+            supports_screen: false,
             reachable: false,
           },
         };
@@ -475,6 +476,7 @@ describe("global fetch receiver and model API", () => {
           auth_mode: "LocalSocket",
           has_credential: false,
           consent_required: false,
+          supports_screen: false,
           reachable: true,
         },
       };

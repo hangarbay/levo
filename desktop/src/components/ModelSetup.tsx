@@ -76,6 +76,7 @@ export function ModelSetup({ model, error, client, dispatch, loginPollMs = 1000 
   const [baseUrl, setBaseUrl] = useState(model?.base_url || "http://127.0.0.1:11434");
   const [modelId, setModelId] = useState(model?.model_id || "llama3");
   const [apiKey, setApiKey] = useState("");
+  const [supportsVision, setSupportsVision] = useState(false);
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [login, setLogin] = useState<{ id: string; authUrl: string; status: string } | null>(null);
@@ -86,7 +87,8 @@ export function ModelSetup({ model, error, client, dispatch, loginPollMs = 1000 
     if (model.provider_id) setProviderId(model.provider_id);
     if (model.base_url) setBaseUrl(model.base_url);
     if (model.model_id) setModelId(model.model_id);
-  }, [model?.provider_kind, model?.provider_id, model?.base_url, model?.model_id]);
+    setSupportsVision(Boolean(model.supports_screen));
+  }, [model?.provider_kind, model?.provider_id, model?.base_url, model?.model_id, model?.supports_screen]);
 
   const preset = presetFor(kind);
   const cloud = preset.cloud;
@@ -136,6 +138,7 @@ export function ModelSetup({ model, error, client, dispatch, loginPollMs = 1000 
     setBaseUrl(p.baseUrl);
     setModelId(p.modelId);
     setApiKey("");
+    setSupportsVision(next !== "local");
     setLocalError(null);
   };
 
@@ -182,6 +185,7 @@ export function ModelSetup({ model, error, client, dispatch, loginPollMs = 1000 
         model_id: modelId.trim(),
         base_url: baseUrl.trim(),
         ...(cloud && apiKey.trim() !== "" ? { api_key: apiKey.trim() } : {}),
+        supports_vision: kind === "local" ? supportsVision : true,
       });
       setApiKey("");
       dispatch({ type: "model/fetched", model: next });
@@ -278,6 +282,16 @@ export function ModelSetup({ model, error, client, dispatch, loginPollMs = 1000 
               onChange={(e) => setApiKey(e.target.value)}
               placeholder={keyStored ? "Stored — leave blank to keep" : "Paste provider API key"}
             />
+          </label>
+        )}
+        {kind === "local" && (
+          <label className="command-option" data-testid="model-vision-option">
+            <input
+              type="checkbox"
+              checked={supportsVision}
+              onChange={(e) => setSupportsVision(e.target.checked)}
+            />
+            Supports screen images (Vision)
           </label>
         )}
         <div className="connection-buttons">

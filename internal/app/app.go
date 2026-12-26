@@ -121,11 +121,12 @@ const (
 // stored through the credential broker and platform vault, and never returned,
 // logged, or persisted in settings.
 type ModelSelection struct {
-	ProviderKind ProviderKind      `json:"provider_kind,omitempty"`
-	ProviderID   domain.ProviderId `json:"provider_id,omitempty"`
-	ModelID      domain.ModelId    `json:"model_id,omitempty"`
-	BaseURL      string            `json:"base_url,omitempty"`
-	APIKey       string            `json:"api_key,omitempty"`
+	ProviderKind   ProviderKind      `json:"provider_kind,omitempty"`
+	ProviderID     domain.ProviderId `json:"provider_id,omitempty"`
+	ModelID        domain.ModelId    `json:"model_id,omitempty"`
+	BaseURL        string            `json:"base_url,omitempty"`
+	APIKey         string            `json:"api_key,omitempty"`
+	SupportsVision *bool             `json:"supports_vision,omitempty"`
 }
 
 // modelConfig is the persisted model runtime configuration. Credentials are
@@ -139,6 +140,7 @@ type modelConfig struct {
 	AuthMode        domain.AuthMode `json:"auth_mode,omitempty"`
 	CredentialID    string          `json:"credential_id,omitempty"`
 	CredentialVault string          `json:"credential_vault,omitempty"`
+	SupportsVision  bool            `json:"supports_vision,omitempty"`
 }
 
 const modelConfigKey = "model.config"
@@ -153,6 +155,7 @@ type ModelStatus struct {
 	AuthMode        domain.AuthMode   `json:"auth_mode"`
 	HasCredential   bool              `json:"has_credential"`
 	ConsentRequired bool              `json:"consent_required"`
+	SupportsScreen  bool              `json:"supports_screen"`
 	Reachable       bool              `json:"reachable"`
 	Error           string            `json:"error,omitempty"`
 }
@@ -241,7 +244,11 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	hasCredential := false
 	switch kind {
 	case ProviderLocal:
-		adapter, err = local.New(local.Config{ProviderID: provider, ModelID: model, BaseURL: modelURL, Now: unix})
+		localCaps := []domain.Capability{domain.CapTextGeneration, domain.CapToolCalls}
+		if savedRef != nil && savedRef.SupportsVision {
+			localCaps = append(localCaps, domain.CapVision)
+		}
+		adapter, err = local.New(local.Config{ProviderID: provider, ModelID: model, BaseURL: modelURL, Now: unix, Capabilities: localCaps})
 		if err != nil {
 			_ = st.Close()
 			return nil, err
@@ -312,6 +319,7 @@ func (a *App) ModelStatus(ctx context.Context) ModelStatus {
 		ProviderKind: a.modelKind, ProviderID: a.modelProvider, ModelID: a.modelModel,
 		BaseURL: a.modelURL, AuthMode: a.modelAuthMode,
 		HasCredential: a.hasCredential, ConsentRequired: a.modelAuthMode != domain.AuthLocalSocket,
+		SupportsScreen: a.supportsScreenFramesLocked(),
 	}
 	if a.modelAdapter == nil {
 		st.Error = "model credential is unavailable; re-enter the API key"
@@ -342,6 +350,26 @@ func (a *App) ModelCapabilities() []domain.Capability {
 		return nil
 	}
 	return append([]domain.Capability(nil), a.modelAdapter.Record().Capabilities...)
+}
+
+// SupportsScreenFrames reports whether the configured provider declares
+// Vision and can accept an authorized screen frame.
+func (a *App) SupportsScreenFrames() bool {
+	a.modelMu.Lock()
+	defer a.modelMu.Unlock()
+	return a.supportsScreenFramesLocked()
+}
+
+func (a *App) supportsScreenFramesLocked() bool {
+	if a.modelAdapter == nil {
+		return false
+	}
+	for _, c := range a.modelAdapter.Record().Capabilities {
+		if c == domain.CapVision {
+			return true
+		}
+	}
+	return false
 }
 
 // ActiveModelIsCloud reports whether the configured provider requires
@@ -390,10 +418,20 @@ func (a *App) ConfigureModel(ctx context.Context, sel ModelSelection) (ModelStat
 	var handle domain.CredentialHandle
 	var vaultID string
 	var probeErr error
+	vision := true
+	if sel.ProviderKind == ProviderLocal {
+		vision = sel.SupportsVision != nil && *sel.SupportsVision
+	} else if sel.SupportsVision != nil {
+		vision = *sel.SupportsVision
+	}
 	switch sel.ProviderKind {
 	case ProviderLocal:
+		localCaps := []domain.Capability{domain.CapTextGeneration, domain.CapToolCalls}
+		if vision {
+			localCaps = append(localCaps, domain.CapVision)
+		}
 		localAdapter, err := local.New(local.Config{
-			ProviderID: sel.ProviderID, ModelID: sel.ModelID, BaseURL: sel.BaseURL, Now: a.Now,
+			ProviderID: sel.ProviderID, ModelID: sel.ModelID, BaseURL: sel.BaseURL, Now: a.Now, Capabilities: localCaps,
 		})
 		if err != nil {
 			return ModelStatus{}, err
@@ -421,7 +459,11 @@ func (a *App) ConfigureModel(ctx context.Context, sel ModelSelection) (ModelStat
 		default:
 			return ModelStatus{}, errors.New("api_key is required for cloud providers")
 		}
-		cloudAdapter, err := apitoken.New(cloudAdapterConfig(sel.ProviderKind, sel.ProviderID, sel.ModelID, sel.BaseURL), a.broker, handle)
+		cloudCfg := cloudAdapterConfig(sel.ProviderKind, sel.ProviderID, sel.ModelID, sel.BaseURL)
+		if !vision {
+			cloudCfg.Capabilities = []domain.Capability{domain.CapTextGeneration, domain.CapToolCalls}
+		}
+		cloudAdapter, err := apitoken.New(cloudCfg, a.broker, handle)
 		if err != nil {
 			return ModelStatus{}, err
 		}
@@ -438,7 +480,7 @@ func (a *App) ConfigureModel(ctx context.Context, sel ModelSelection) (ModelStat
 	raw, err := json.Marshal(modelConfig{
 		ProviderKind: sel.ProviderKind, ProviderID: string(sel.ProviderID), ModelID: string(sel.ModelID),
 		BaseURL: sel.BaseURL, AuthMode: authModeFor(sel.ProviderKind),
-		CredentialID: handle.HandleID, CredentialVault: vaultID,
+		CredentialID: handle.HandleID, CredentialVault: vaultID, SupportsVision: vision,
 	})
 	if err != nil {
 		return ModelStatus{}, err

@@ -113,6 +113,7 @@ export interface ModelStatus {
   auth_mode: string;
   has_credential: boolean;
   consent_required: boolean;
+  supports_screen: boolean;
   reachable: boolean;
   error?: string;
 }
@@ -134,6 +135,7 @@ export interface ModelConfig {
   model_id: string;
   base_url: string;
   api_key?: string;
+  supports_vision?: boolean;
 }
 
 export interface StartRunInput {
@@ -329,6 +331,7 @@ export class LevoClient implements LevoApi {
       auth_mode: "LocalSocket",
       has_credential: false,
       consent_required: false,
+      supports_screen: false,
       reachable: false,
     };
   }

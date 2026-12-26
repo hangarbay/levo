@@ -211,6 +211,12 @@ export default function App() {
   const [prompt, setPrompt] = useState("");
   const [runZone, setRunZone] = useState<RunZone>("local");
   const [includeScreen, setIncludeScreen] = useState(false);
+  useEffect(() => {
+    setRunZone(state.model?.consent_required ? "cloud" : "local");
+  }, [state.model?.provider_kind, state.model?.consent_required]);
+  useEffect(() => {
+    if (state.model?.supports_screen) setIncludeScreen(true);
+  }, [state.model?.supports_screen]);
   const [runBusy, setRunBusy] = useState<string | null>(null);
   const pendingCloudTaskRef = useRef<{ goal: string; taskId: string } | null>(null);
 
@@ -250,8 +256,8 @@ export default function App() {
       const res = await client.startRun({
         goal: goalText.trim(),
         zone: runZone,
-        ...(runZone === "cloud" && includeScreen ? { screen_frames: true } : {}),
-        ...(taskID ? { task_id: taskID } : {}),
+        ...(runZone === "cloud" ? { task_id: taskID } : {}),
+        screen_frames: includeScreen,
       });
       pendingCloudTaskRef.current = null;
       dispatch({ type: "runs/started", runId: res.run_id });
@@ -450,11 +456,10 @@ export default function App() {
       onChange={setPrompt}
       onSubmit={submitCommand}
       mode={commandMode}
-      zone={runZone}
-      onZoneChange={setRunZone}
-      cloudEnabled={state.model?.consent_required === true}
+      privacyLabel={runZone === "cloud" ? "Cloud" : "On-device"}
       includeScreen={includeScreen}
       onIncludeScreen={setIncludeScreen}
+      screenSupported={state.model?.supports_screen === true}
       busy={runBusy !== null}
       setupReady={setupReady}
       onOpenSetup={() => setWizardOpen(true)}

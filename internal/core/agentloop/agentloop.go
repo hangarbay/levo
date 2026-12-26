@@ -62,11 +62,12 @@ type pendingReview struct {
 }
 
 type runState struct {
-	taskID  domain.TaskId
-	intent  domain.TaskIntent
-	zone    domain.PrivacyZone
-	steps   int
-	pending *pendingReview
+	taskID       domain.TaskId
+	intent       domain.TaskIntent
+	zone         domain.PrivacyZone
+	screenFrames bool
+	steps        int
+	pending      *pendingReview
 }
 
 // StepResult reports what one RunStep or Review did.
@@ -113,8 +114,10 @@ func (r *Runner) Deliver(_ context.Context, runID domain.RunId, cmd domain.RunCo
 		if cmd.TaskID != nil && *cmd.TaskID != "" {
 			taskID = *cmd.TaskID
 		}
+		screenFrames := cmd.ScreenFrames != nil && *cmd.ScreenFrames
 		r.runs[runID] = &runState{
 			taskID: taskID, intent: domain.TaskIntent{Goal: *cmd.Goal}, zone: *cmd.PrivacyZone,
+			screenFrames: screenFrames,
 		}
 	case domain.CommandSteer:
 		if st, ok := r.runs[runID]; ok && cmd.Note != nil {
@@ -248,7 +251,8 @@ func (r *Runner) RunStep(ctx context.Context, runID domain.RunId) (StepResult, e
 			caps[c] = true
 		}
 	}
-	includeImage := caps[domain.CapVision] && ctxengine.ScreenFramesAllowed(zone, consents)
+	includeImage := st.screenFrames && caps[domain.CapVision] &&
+		(zone.Mode == domain.PrivacyLocalOnly || ctxengine.ScreenFramesAllowed(zone, consents))
 	requiredCaps := []domain.Capability{domain.CapTextGeneration}
 	if includeImage {
 		requiredCaps = append(requiredCaps, domain.CapVision)
@@ -269,6 +273,9 @@ func (r *Runner) RunStep(ctx context.Context, runID domain.RunId) (StepResult, e
 	modelInput := buildModelPrompt(goal, screenText)
 
 	var modelImage *spi.ChatImage
+	if includeImage && len(obs.Image) > 0 && zone.Mode == domain.PrivacyLocalOnly {
+		modelImage = &spi.ChatImage{MIME: obs.ImageMIME, Data: obs.Image}
+	}
 	if pack.Pack.EgressExtract != nil && pack.Pack.EgressExtract.Image != nil {
 		modelImage = &spi.ChatImage{MIME: pack.Pack.EgressExtract.Image.MIME, Data: pack.Pack.EgressExtract.Image.Data}
 	}

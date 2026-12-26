@@ -1477,3 +1477,43 @@ select {
 .run-result pre {
   margin: 8px 0 0;
 }
+
+/* Floating SkyDive-style prompt */
+.prompt-slot {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  padding: 14px 20px 10px;
+  background: linear-gradient(to bottom, var(--crust) 68%, rgba(17,17,27,0));
+}
+
+.prompt-slot .command-bar {
+  max-width: 880px;
+  width: 100%;
+  padding: 8px;
+  background: var(--mantle);
+  border: 1px solid var(--surface1);
+  border-radius: 16px;
+  box-shadow: 0 16px 48px rgba(0,0,0,.32);
+}
+
+.prompt-slot .command-input {
+  min-height: 48px;
+  font-size: 15px;
+  padding: 12px 14px;
+  border-radius: 12px;
+}
+
+.privacy-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--surface0);
+  background: var(--surface0);
+  color: var(--subtext0);
+  font-size: 11px;
+  white-space: nowrap;
+}

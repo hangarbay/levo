@@ -13,6 +13,7 @@ function fakeClient(overrides: Partial<LevoApi> = {}): LevoApi {
       auth_mode: "LocalSocket",
       has_credential: false,
       consent_required: false,
+      supports_screen: false,
       reachable: false,
       error: "provider unavailable",
     })),
@@ -24,6 +25,7 @@ function fakeClient(overrides: Partial<LevoApi> = {}): LevoApi {
       auth_mode: config.provider_kind === "local" ? "LocalSocket" : "ApiKey",
       has_credential: config.provider_kind !== "local",
       consent_required: config.provider_kind !== "local",
+      supports_screen: false,
       reachable: true,
     })),
     ...overrides,
@@ -38,6 +40,7 @@ const cloudStored: ModelStatus = {
   auth_mode: "ApiKey",
   has_credential: true,
   consent_required: true,
+  supports_screen: false,
   reachable: false,
   error: "status 401",
 };
@@ -50,6 +53,7 @@ const localUnreachable: ModelStatus = {
   auth_mode: "LocalSocket",
   has_credential: false,
   consent_required: false,
+  supports_screen: false,
   reachable: false,
   error: "provider unavailable",
 };
@@ -94,6 +98,7 @@ describe("ModelSetup", () => {
     expect(dispatch).toHaveBeenCalledWith({
       type: "model/fetched",
       model: expect.objectContaining({ provider_kind: "openai", consent_required: true }),
+      supports_screen: false,
     });
   });
 
@@ -107,6 +112,7 @@ describe("ModelSetup", () => {
         auth_mode: "ApiKey",
         has_credential: true,
         consent_required: true,
+        supports_screen: false,
         reachable: false,
         error: "status 401",
       })),
@@ -169,6 +175,7 @@ describe("ModelSetup ChatGPT subscription login", () => {
       auth_mode: "SubscriptionSession",
       has_credential: true,
       consent_required: true,
+      supports_screen: false,
       reachable: true,
     }));
     const client = {
@@ -196,6 +203,7 @@ describe("ModelSetup ChatGPT subscription login", () => {
     await waitFor(() => expect(dispatch).toHaveBeenCalledWith({
       type: "model/fetched",
       model: expect.objectContaining({ provider_kind: "chatgpt", consent_required: true }),
+      supports_screen: false,
     }));
     expect(screen.queryByTestId("chatgpt-login-pending")).not.toBeInTheDocument();
   });

@@ -18,11 +18,12 @@ func (s *Server) handleModelStatus(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleModelConfigure(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ProviderKind string `json:"provider_kind"`
-		ProviderID   string `json:"provider_id"`
-		ModelID      string `json:"model_id"`
-		BaseURL      string `json:"base_url"`
-		APIKey       string `json:"api_key"`
+		ProviderKind   string `json:"provider_kind"`
+		ProviderID     string `json:"provider_id"`
+		ModelID        string `json:"model_id"`
+		BaseURL        string `json:"base_url"`
+		APIKey         string `json:"api_key"`
+		SupportsVision *bool  `json:"supports_vision"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
@@ -38,11 +39,12 @@ func (s *Server) handleModelConfigure(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	status, err := s.app.ConfigureModel(ctx, app.ModelSelection{
-		ProviderKind: app.ProviderKind(strings.TrimSpace(req.ProviderKind)),
-		ProviderID:   domain.ProviderId(strings.TrimSpace(req.ProviderID)),
-		ModelID:      domain.ModelId(strings.TrimSpace(req.ModelID)),
-		BaseURL:      strings.TrimSpace(req.BaseURL),
-		APIKey:       req.APIKey,
+		ProviderKind:   app.ProviderKind(strings.TrimSpace(req.ProviderKind)),
+		ProviderID:     domain.ProviderId(strings.TrimSpace(req.ProviderID)),
+		ModelID:        domain.ModelId(strings.TrimSpace(req.ModelID)),
+		BaseURL:        strings.TrimSpace(req.BaseURL),
+		APIKey:         req.APIKey,
+		SupportsVision: req.SupportsVision,
 	})
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})

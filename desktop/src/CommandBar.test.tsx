@@ -3,42 +3,44 @@ import { describe, expect, it, vi } from "vitest";
 import { CommandBar } from "./components/CommandBar";
 
 describe("CommandBar", () => {
-  it("is the single top input and submits a run with a privacy zone", () => {
+  it("is the single floating prompt and submits a run", () => {
     const onSubmit = vi.fn();
-    const onZoneChange = vi.fn();
     render(
       <CommandBar
         value="reconcile the sheet"
         onChange={vi.fn()}
         onSubmit={onSubmit}
         mode="run"
-        zone="local"
-        onZoneChange={onZoneChange}
-        cloudEnabled
+        privacyLabel="On-device"
+        includeScreen={false}
+        onIncludeScreen={vi.fn()}
+        screenSupported={false}
       />,
     );
     expect(screen.getAllByRole("textbox")).toHaveLength(1);
     expect(screen.getByTestId("command-input")).toHaveValue("reconcile the sheet");
-    expect(screen.getByTestId("command-submit")).toHaveTextContent("Run");
+    expect(screen.getByTestId("command-input")).toHaveAttribute("placeholder", "Ask Levo to do something…");
+    expect(screen.getByTestId("command-privacy")).toHaveTextContent("On-device");
+    expect(screen.queryByTestId("command-zone")).not.toBeInTheDocument();
     fireEvent.submit(screen.getByTestId("command-bar"));
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    fireEvent.change(screen.getByTestId("command-zone"), { target: { value: "cloud" } });
-    expect(onZoneChange).toHaveBeenCalledWith("cloud");
   });
 
-  it("switches to steer mode for a live run without a zone selector", () => {
+  it("switches to steer mode for a live run", () => {
     render(
       <CommandBar
         value="make it shorter"
         onChange={vi.fn()}
         onSubmit={vi.fn()}
         mode="steer"
-        zone="local"
-        onZoneChange={vi.fn()}
-        cloudEnabled
+        privacyLabel="On-device"
+        includeScreen={false}
+        onIncludeScreen={vi.fn()}
+        screenSupported={false}
       />,
     );
     expect(screen.queryByTestId("command-zone")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("command-privacy")).not.toBeInTheDocument();
     expect(screen.getByTestId("command-submit")).toHaveTextContent("Steer");
     expect(screen.getByTestId("command-input")).toHaveAttribute("placeholder", "Steer the current run…");
   });
@@ -51,9 +53,10 @@ describe("CommandBar", () => {
         onChange={vi.fn()}
         onSubmit={vi.fn()}
         mode="disabled"
-        zone="local"
-        onZoneChange={vi.fn()}
-        cloudEnabled={false}
+        privacyLabel="On-device"
+        includeScreen={false}
+        onIncludeScreen={vi.fn()}
+        screenSupported={false}
         setupReady={false}
         onOpenSetup={onOpenSetup}
       />,
@@ -63,10 +66,8 @@ describe("CommandBar", () => {
     fireEvent.click(screen.getByTestId("command-setup"));
     expect(onOpenSetup).toHaveBeenCalled();
   });
-});
 
-describe("CommandBar screen frame authorization", () => {
-  it("offers an explicit Screen toggle only for Cloud runs", () => {
+  it("offers an explicit Screen toggle only when the provider supports it", () => {
     const onIncludeScreen = vi.fn();
     const { rerender } = render(
       <CommandBar
@@ -74,11 +75,10 @@ describe("CommandBar screen frame authorization", () => {
         onChange={vi.fn()}
         onSubmit={vi.fn()}
         mode="run"
-        zone="cloud"
-        onZoneChange={vi.fn()}
-        cloudEnabled
+        privacyLabel="Cloud"
         includeScreen={false}
         onIncludeScreen={onIncludeScreen}
+        screenSupported
       />,
     );
     fireEvent.click(screen.getByTestId("command-screen").querySelector("input")!);
@@ -89,11 +89,10 @@ describe("CommandBar screen frame authorization", () => {
         onChange={vi.fn()}
         onSubmit={vi.fn()}
         mode="run"
-        zone="local"
-        onZoneChange={vi.fn()}
-        cloudEnabled
+        privacyLabel="Cloud"
         includeScreen={false}
         onIncludeScreen={onIncludeScreen}
+        screenSupported={false}
       />,
     );
     expect(screen.queryByTestId("command-screen")).not.toBeInTheDocument();

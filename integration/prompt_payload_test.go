@@ -138,7 +138,10 @@ func TestPromptCloudFramesGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	drv.PushObservation(observationWith("screen-vision", "password: hunter2", []byte("PNG-AUTHORIZED")))
-	runID, err := orch.Start(ctx, startCommand("Is water wet?", cloudZone("fake-cloud"), ptr(domain.TaskId("task-vision"))))
+	cmd := startCommand("Is water wet?", cloudZone("fake-cloud"), ptr(domain.TaskId("task-vision")))
+	screen := true
+	cmd.ScreenFrames = &screen
+	runID, err := orch.Start(ctx, cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +181,9 @@ func TestPromptCloudFramesGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	drv2.PushObservation(observationWith("screen-no-frames", "password: hunter2", []byte("PNG-MUST-NOT-LEAVE")))
-	runID2, err := orch2.Start(ctx, startCommand("Is water wet?", cloudZone("fake-cloud"), ptr(domain.TaskId("task-no-frames"))))
+	cmd2 := startCommand("Is water wet?", cloudZone("fake-cloud"), ptr(domain.TaskId("task-no-frames")))
+	cmd2.ScreenFrames = &screen
+	runID2, err := orch2.Start(ctx, cmd2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,5 +204,33 @@ func TestPromptCloudFramesGate(t *testing.T) {
 	}
 	if req2.Image != nil {
 		t.Fatal("spi image sent without ScreenFrames consent")
+	}
+}
+
+func TestPromptLocalScreenGate(t *testing.T) {
+	adapter, runner, orch, drv, _ := newPromptFixture(t, domain.ProviderRecord{
+		ProviderID: "fake-local-vision", ModelID: "fake-model", AuthMode: domain.AuthLocalSocket,
+		Capabilities: []domain.Capability{domain.CapTextGeneration, domain.CapToolCalls, domain.CapVision}, ContextLimit: 1000,
+	}, `{"actions":[]}`)
+	drv.PushObservation(observationWith("screen-local", "password: hunter2", []byte("PNG-LOCAL")))
+	cmd := startCommand("Is water wet?", localZone(), ptr(domain.TaskId("task-local-vision")))
+	screen := true
+	cmd.ScreenFrames = &screen
+	runID, err := orch.Start(context.Background(), cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.RunStep(context.Background(), runID); err != nil {
+		t.Fatal(err)
+	}
+	reqs := adapter.snapshot()
+	if len(reqs) != 1 || reqs[0].Extract != nil {
+		t.Fatalf("local request = %+v", reqs)
+	}
+	if reqs[0].Image == nil || string(reqs[0].Image.Data) != "PNG-LOCAL" {
+		t.Fatalf("local screen image = %+v", reqs[0].Image)
+	}
+	if !strings.Contains(reqs[0].Input, "Goal: Is water wet?") {
+		t.Fatalf("local input missing goal: %q", reqs[0].Input)
 	}
 }

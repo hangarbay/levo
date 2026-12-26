@@ -139,9 +139,11 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 	if steps <= 0 {
 		steps = 20
 	}
+	screenFrames := req.ScreenFrames && s.app.SupportsScreenFrames()
 	cmd := domain.RunCommand{
 		Kind: domain.CommandStart, Goal: &req.Goal, PrivacyZone: &zone,
-		Budget: &domain.RunBudget{MaxSteps: steps, WallClockSeconds: 600, CostMilli: 1000, MaxRetries: 2},
+		ScreenFrames: &screenFrames,
+		Budget:       &domain.RunBudget{MaxSteps: steps, WallClockSeconds: 600, CostMilli: 1000, MaxRetries: 2},
 	}
 	if req.TaskID != "" {
 		t := domain.TaskId(req.TaskID)

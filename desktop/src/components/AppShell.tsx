@@ -45,7 +45,6 @@ export function AppShell({
           <b>levo</b>
           <span className="brand-sub">desktop control</span>
         </div>
-        <div className="topbar-command">{commandBar}</div>
         <div className="topbar-actions">
           <span className={`conn-pill conn-${connectionStatus}`} data-testid="app-conn-pill">
             {STATUS_LABELS[connectionStatus]}
@@ -62,6 +61,7 @@ export function AppShell({
           )}
         </div>
       </header>
+      <div className="prompt-slot">{commandBar}</div>
       <div className="sr-only" role="status" aria-live="polite" data-testid="app-live">
         {liveMessage ?? ""}
       </div>

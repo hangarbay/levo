@@ -121,6 +121,10 @@ type RunCommand struct {
 	Adjustment  *BudgetAdjustment `json:"adjustment,omitempty"`
 	Note        *string           `json:"note,omitempty"`
 	Review      *ReviewDecision   `json:"review,omitempty"`
+	// ScreenFrames records the user's explicit choice to send the current
+	// screen image to the model. It is honored only when the provider declares
+	// Vision; cloud runs additionally require ScreenFrames consent.
+	ScreenFrames *bool `json:"screen_frames,omitempty"`
 }
 
 type ReviewDecision struct {

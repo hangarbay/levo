@@ -8,11 +8,11 @@ export interface CommandBarProps {
   onChange: (value: string) => void;
   onSubmit: () => void;
   mode: CommandMode;
-  zone: RunZone;
-  onZoneChange: (zone: RunZone) => void;
-  cloudEnabled: boolean;
-  includeScreen?: boolean;
-  onIncludeScreen?: (value: boolean) => void;
+  /** Derived from the configured provider; not a user choice. */
+  privacyLabel: string;
+  includeScreen: boolean;
+  onIncludeScreen: (value: boolean) => void;
+  screenSupported: boolean;
   busy?: boolean;
   setupReady?: boolean;
   onOpenSetup?: () => void;
@@ -23,11 +23,10 @@ export function CommandBar({
   onChange,
   onSubmit,
   mode,
-  zone,
-  onZoneChange,
-  cloudEnabled,
-  includeScreen = false,
+  privacyLabel,
+  includeScreen,
   onIncludeScreen,
+  screenSupported,
   busy = false,
   setupReady = true,
   onOpenSetup,
@@ -40,8 +39,6 @@ export function CommandBar({
         ? setupReady
           ? "Connect to Levo to start a run"
           : "Finish setup to start a run"
-        : zone === "cloud"
-          ? "Ask Levo to do something…"
           : "Ask Levo to do something…";
 
   const submit = (event: FormEvent) => {
@@ -66,8 +63,13 @@ export function CommandBar({
         autoComplete="off"
         spellCheck={false}
       />
-      {mode === "run" && zone === "cloud" && onIncludeScreen && (
-        <label className="command-option" data-testid="command-screen" title="Requires ScreenFrames consent; nothing is sent until consent is granted">
+      {mode === "run" && (
+        <span className="privacy-badge" data-testid="command-privacy" title="Derived from the configured model provider">
+          {privacyLabel}
+        </span>
+      )}
+      {mode === "run" && screenSupported && onIncludeScreen && (
+        <label className="command-option" data-testid="command-screen" title="For local runs the screenshot stays on-device; for cloud runs it requires ScreenFrames consent">
           <input
             type="checkbox"
             checked={includeScreen}
@@ -75,21 +77,6 @@ export function CommandBar({
           />
           Screen
         </label>
-      )}
-      {mode === "run" && (
-        <select
-          className="input command-zone"
-          data-testid="command-zone"
-          aria-label="Privacy zone"
-          value={zone}
-          onChange={(e) => onZoneChange(e.target.value === "cloud" ? "cloud" : "local")}
-          disabled={disabled}
-        >
-          <option value="local">Local</option>
-          <option value="cloud" disabled={!cloudEnabled}>
-            Cloud
-          </option>
-        </select>
       )}
       {mode === "disabled" && !setupReady && onOpenSetup ? (
         <button className="btn small" type="button" data-testid="command-setup" onClick={onOpenSetup}>
