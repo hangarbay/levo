@@ -192,7 +192,7 @@ type ProviderRecord = { provider_id: ProviderId, model_id: ModelId, capabilities
 
 type CredentialHandle = { provider_id: ProviderId, auth_mode: AuthMode, handle_id: Text }
 
-type RunCommand = { kind: RunCommandKind, run_id: ?RunId, goal: ?Text, privacy_zone: ?PrivacyZone, budget: ?RunBudget, adjustment: ?BudgetAdjustment, note: ?Text, review: ?ReviewDecision }
+type RunCommand = { kind: RunCommandKind, task_id: ?TaskId, run_id: ?RunId, goal: ?Text, privacy_zone: ?PrivacyZone, budget: ?RunBudget, adjustment: ?BudgetAdjustment, note: ?Text, review: ?ReviewDecision }
 
 type ReviewDecision = { token_id: Text, kind: ReviewDecisionKind }
 

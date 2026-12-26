@@ -256,6 +256,11 @@ func (o *Orchestrator) Start(ctx context.Context, cmd domain.RunCommand) (domain
 		return "", err
 	}
 	taskID := domain.TaskId(runID)
+	if cmd.TaskID != nil && *cmd.TaskID != "" {
+		// The task may come from the task queue; per-task consent is granted
+		// for that task before the run starts.
+		taskID = *cmd.TaskID
+	}
 	if err := o.checkConsent(ctx, taskID, cmd.PrivacyZone); err != nil {
 		return "", err
 	}

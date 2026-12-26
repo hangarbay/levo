@@ -167,6 +167,22 @@ checks for the review sheet (keyboard order, screen-reader order).
   threat-model review against the security requirements (injection boundary, scrubber,
   keychain, consent).
 
+## Integration gate per phase
+
+Each phase ships an end-to-end gate under `integration/` (build tag
+`integration`, run by `make integTest` / `go test -race -tags=integration
+./integration/...`) wired from real packages, loopback HTTP fake providers,
+the fake OS driver, and a temp SQLite store:
+
+| Phase | Gate | What it proves |
+|-------|------|----------------|
+| 1 | `TestPhase1_RunLifecycleGate` | Start (checkpoint before loop, TaskStarted), steer invalidates pending tokens, pause/resume, budget pause needs the specific-limit adjustment, cancel emits RunEnded and releases audit protection |
+| 2 | `TestPhase2_EgressBoundaryGate` | Per-task consent gates a CloudOptIn start; password never enters a cloud extract; local-only never calls cloud; consent missing/revoked refuses with ConsentRequested; provider sees only the redacted extract; 5-minute probe TTL re-probes and fails closed; consent expires with the task; usage recorded per auth mode |
+| 3 | `TestPhase3_PolicyExecutorGate` | Intent-aware decisions; issue -> re-observe -> consume -> inject -> postcondition -> checkpoint; handle replay refused; drift invalidates; renew two-step (stale observation refused, old handle dead, new handle bound to current state); handoff; crash between consume and dispatch is ambiguous and never replayed; unsupported kind does not consume the token |
+| 4 | planned | Agent loop + CLI: start -> steer -> review -> execute -> audit on a local provider |
+| 5 | planned | Desktop surface over IPC against the same loop |
+| 6 | planned | Failure injection and packaging smoke tests |
+
 ## Testing strategy
 
 - **Contract-to-test traceability:** every normative row in `docs/test-matrix.md` maps to

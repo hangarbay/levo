@@ -113,6 +113,7 @@ type CredentialHandle struct {
 
 type RunCommand struct {
 	Kind        RunCommandKind    `json:"kind"`
+	TaskID      *TaskId           `json:"task_id,omitempty"`
 	RunID       *RunId            `json:"run_id,omitempty"`
 	Goal        *string           `json:"goal,omitempty"`
 	PrivacyZone *PrivacyZone      `json:"privacy_zone,omitempty"`

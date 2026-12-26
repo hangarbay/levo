@@ -354,6 +354,31 @@ func (s *Store) InvalidateUnconsumedTokens(ctx context.Context, runID domain.Run
 	return int(n), nil
 }
 
+// TransitionTokenState atomically moves a token from state `from` to state
+// `to`. It reports whether the row was updated; false means the token was not
+// in `from` (another caller consumed or invalidated it, or it is unknown).
+func (s *Store) TransitionTokenState(ctx context.Context, handle domain.TokenHandle, from, to domain.ApprovalState) (bool, error) {
+	if !validApprovalState(from) || !validApprovalState(to) {
+		return false, ErrInvalidTokenState
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false, ErrClosed
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE tokens SET state = ?, updated_at = ? WHERE handle_hash = ? AND state = ?`,
+		string(to), s.now(), HashHandle(handle), string(from))
+	if err != nil {
+		return false, fmt.Errorf("store: transition token: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: transition rows: %w", err)
+	}
+	return n > 0, nil
+}
+
 // CountTokens returns the number of token rows for runID in state, for tests.
 func (s *Store) CountTokens(ctx context.Context, runID domain.RunId, state domain.ApprovalState) (int, error) {
 	s.mu.Lock()

@@ -23,7 +23,7 @@ test:
 	go test ./...
 
 integTest:
-	go test -tags=integration ./...
+	go test -race -tags=integration ./...
 
 fmt:
 	gofmt -w cmd internal
@@ -38,7 +38,7 @@ vet:
 validate:
 	ascii validate ascii
 
-check: fmt-check vet test validate
+check: fmt-check vet test integTest validate
 
 release: test build
 
