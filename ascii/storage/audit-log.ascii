@@ -1,0 +1,47 @@
+module storage.audit-log
+
+use domain.core-types as core
+
+feature RecordAndExpire
+  input: { run_id: core.RunId, event: core.RunEvent, screenshot: ?Bytes }
+  output: None
+
+  architecture audit-log
+    +---------------------+
+    | Audit Log           |
+    | text always on;     |
+    | screenshots optional|
+    +----------+----------+
+               |
+               v
+    +---------------------+     +---------------------+
+    | Local store: text   |     | Retention sweep     |
+    | entries and images  |---->| delete-at-task-end  |
+    +---------------------+     | wins                |
+                                +---------------------+
+
+  operation record(run_id: core.RunId, event: core.RunEvent, screenshot: ?Bytes) -> None
+    MUST record a text entry for every step event while a run is active.
+    MUST store a screenshot only when the task's retention policy allows it,
+    and only after redaction.
+    MUST NOT include secrets, credential values, or unredacted sensitive
+    regions in any entry.
+
+  operation apply_retention(task_id: core.TaskId, policy: core.RetentionPolicy) -> Integer
+    MUST apply retention precedence: delete_at_task_end removes the task's
+    text entries and screenshots when the task ends, overriding ttl_seconds.
+    MUST return the number of entries removed.
+
+  operation export(task_id: core.TaskId) -> Bytes
+    MUST produce a portable bundle honoring the same redaction rules.
+
+  operation wipe(task_id: core.TaskId) -> None
+    MUST remove all entries for the task.
+
+  example text-always
+    a step executes with screenshots disabled => a text entry exists and no
+    image is stored
+
+  example delete-at-task-end-wins
+    delete_at_task_end true and ttl 7 days; the task ends after 1 hour => the
+    task's text entries and screenshots are removed immediately

@@ -1,0 +1,50 @@
+module model.provider-adapter-spi
+
+use domain.core-types as core
+
+feature AdapterContract
+  input: core.ModelRequest
+  output: core.ModelResponse
+
+  architecture spi
+    +----------------+   is-a   +----------------------+
+    | Local adapter  |--------->| Provider Adapter SPI |
+    +----------------+          | normalize, probe,    |
+    +----------------+   is-a   | map errors           |
+    | API-token      |--------->|                      |
+    | adapter        |          |                      |
+    +----------------+          |                      |
+    +----------------+   is-a   |                      |
+    | Subscription   |--------->|                      |
+    | session adapter|          +----------------------+
+    +----------------+
+
+  relationships adapter-family
+    +----------------+  is-a  +----------------------+
+    | Local adapter  |------->| Provider Adapter SPI |
+    +----------------+        +----------------------+
+    | API-token      |  is-a  |                      |
+    | adapter        |------->|                      |
+    +----------------+        |                      |
+    | Subscription   |  is-a  |                      |
+    | session adapter|------->|                      |
+    +----------------+        +----------------------+
+
+  Every conforming adapter MUST:
+  MUST translate the normalized request to the provider's wire format and the
+  provider response back to core.ModelResponse without changing the meaning of
+  proposed actions.
+  MUST declare its supported core.Capability set, context limit, latency
+  class, and auth mode to model.capability-registry.
+  MUST expose a probe operation that uses synthetic data and reports
+  reachability, auth validity, and supported features.
+  MUST map provider errors into the shared taxonomy: ProviderUnavailable,
+  RateLimited, AuthRejected, CapabilityUnsupported. Adapters MUST NOT invent
+  new top-level error semantics.
+  MUST NOT read, store, or log credentials. Credential material is accessed
+  only through model.credential-broker handles.
+  MUST NOT widen the request's privacy zone.
+
+  example probe
+    probe the local adapter at localhost:11434 => reachable, no auth,
+    capabilities TextGeneration and ToolCalls

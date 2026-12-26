@@ -1,0 +1,34 @@
+module model.api-token-adapter
+
+use domain.core-types as core
+use model.provider-adapter-spi as spi
+use model.credential-broker as creds
+
+feature CompleteApiToken
+  input: core.ModelRequest
+  output: core.ModelResponse
+
+  architecture api-token-adapter
+    +-----------------+
+    | API-token       |
+    | adapter         |
+    +--------+--------+
+             |
+             v
+    +---------------------+     +--------------------+
+    | Credential broker   |     | Provider endpoint  |
+    | handle at call time |     | over TLS           |
+    +---------------------+     +--------------------+
+
+  MUST obtain the credential handle from model.credential-broker at call time
+  and present it only to the provider endpoint over TLS.
+  MUST send the key in the provider's documented auth header. Keys MUST NOT
+  appear in URLs, query strings, logs, events, or error messages.
+  MUST enforce the request's privacy zone. A context pack whose egress note
+  marks it not-cloud-permitted MUST NOT be sent.
+  MUST map HTTP and provider errors into the shared taxonomy and report
+  rate-limit and quota details in usage events.
+
+  example key-rejected
+    the provider returns 401 => AuthRejected, the gateway pauses the run and
+    asks the user, and the key value never appears in any event

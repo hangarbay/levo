@@ -1,0 +1,52 @@
+module storage.consent-store
+
+use domain.core-types as core
+use core.event-bus as bus
+
+feature ConsentLedger
+  input: core.Consent
+  output: None
+
+  architecture consent-store
+    +---------------------+
+    | Consent Ledger      |
+    | per task, per       |
+    | provider, scoped    |
+    +----------+----------+
+               |
+               v
+    +---------------------+     +---------------------+
+    | Local store         |     | Model Gateway and   |
+    | consent records     |<----| Registry read them  |
+    +---------------------+     | per task            |
+                                +---------------------+
+
+  state consents: Map<core.TaskId, [core.Consent]>
+  # owned here; written only by grant and revoke
+
+  operation grant(consent: core.Consent) -> None
+    MUST be created only by an explicit user decision; no component may grant
+    implicitly.
+    MUST record the provider, scopes, and granted_at for the task.
+    MUST emit ConsentGranted on core.event-bus.
+
+  operation revoke(task_id: core.TaskId, provider_id: core.ProviderId) -> None
+    MUST take effect immediately for subsequent decisions.
+    MUST emit ConsentRevoked on core.event-bus.
+
+  operation active_for(task_id: core.TaskId, provider_id: core.ProviderId) -> ?core.Consent
+    MUST return the consent only while the task is active.
+    MUST expire every consent for a task when that task ends.
+    MUST NOT return a consent whose scopes do not cover the requested use.
+
+  MUST NOT carry consent across tasks. A new task starts with no consents.
+  MUST NOT store secrets or credential material.
+  MUST NOT infer consent from a failure, an earlier task, or inactivity.
+
+  example grant-then-check
+    grant consent for task 7, provider OpenAI, scope RedactedContext =>
+    active_for(7, OpenAI) returns the consent for the remainder of task 7
+
+  example no-carryover
+    task 8 starts after task 7 granted consent => active_for(8, OpenAI)
+    returns None and the gateway pauses to ask

@@ -1,0 +1,77 @@
+module core.run-control
+
+use domain.core-types as core
+use core.event-bus as bus
+
+feature RunBudgetAndStates
+  input: { run_id: core.RunId, event: core.RunEvent }
+  output: core.RunState
+
+  architecture run-control
+    +----------------+     +-------------+     +--------------------+
+    | Step execution |---->| Run Control |---->| Paused / Ended     |
+    | events         |     | budgets and |     | states             |
+    +----------------+     | transitions |     +--------------------+
+                           +------+------+
+                                  |
+                        emit state events
+                                  v
+                            +-------------+
+                            |  Event Bus  |
+                            +-------------+
+
+  state budgets: Map<core.RunId, core.RunBudget>
+  state usage: Map<core.RunId, core.Usage>
+  # owned here; written only by this feature's operations
+
+  operation on_step(run_id: core.RunId, delta: core.Usage) -> core.RunState
+    MUST add the delta to the run's usage before returning the state.
+
+  operation on_pause(run_id: core.RunId, reason: core.PauseReason) -> core.RunState
+    MUST transition to the matching paused state and emit Paused with the
+    reason in the payload.
+
+  operation resume(run_id: core.RunId, adjustment: ?core.BudgetAdjustment) -> core.RunState
+    MUST NOT resume from BudgetPaused unless the adjustment extends the
+    specific limit that was hit, or the user cancels.
+    MUST NOT resume from NeedsReview or AwaitingReview by timeout; only an
+    explicit user decision resumes.
+    MUST verify the last checkpoint and re-observe before new actions.
+    Recovery is separate from approval of a pending action: approving a
+    pending action issues a token and does not by itself satisfy recovery.
+
+  MUST transition to BudgetPaused only when a limit is actually exceeded and
+  MUST name the exceeded limit in the BudgetHit event payload.
+  MUST NOT resume automatically after provider recovery or backoff.
+  MUST pause with reason BackPressure when core.event-bus reports
+  BackPressure, naming the saturated subscriber in the event payload. Resume
+  from a BackPressure pause requires an explicit user decision and checkpoint
+  verification; no budget adjustment is involved.
+  MUST NOT count token issuance as recovery. A run paused for NeedsReview
+  resumes only after checkpoint verification and a fresh observation, which
+  MAY follow the execution of an approved action.
+  MUST NOT replay an action whose outcome is unknown when resuming.
+  MUST emit Paused, Resumed, and RunEnded for every transition.
+  SHOULD reject a resume whose adjustment does not cover the exceeded limit
+  and keep the run paused.
+
+  decision transition
+    if usage exceeds any budget limit -> BudgetPaused naming the limit
+    if a pause reason arrives -> that paused state
+    if resume arrives for AwaitingReview or NeedsReview after an explicit user
+    decision -> verify the checkpoint, then Running
+    if resume arrives for a BackPressure pause -> verify the checkpoint, then
+    Running
+    if resume arrives for BudgetPaused with an adjustment covering the
+    exceeded limit -> verify the checkpoint, then Running
+    else -> stay paused
+
+  Expected failures: UnknownRun.
+
+  example budget-hit
+    the run is at 9 of max_steps 9 and attempts a 10th step => BudgetPaused
+    with payload naming max_steps; no new action is dispatched
+
+  example timeout-is-not-resume
+    a review times out while AwaitingReview => the run stays AwaitingReview
+    and asks again; only an explicit deny or cancel ends it

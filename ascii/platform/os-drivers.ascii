@@ -1,0 +1,66 @@
+module platform.os-drivers
+
+use domain.core-types as core
+
+feature Observe
+  input: { region: ?Text }
+  output: core.Observation
+
+  architecture observe
+    +---------------------+
+    | OS Drivers          |
+    | capture + AX read   |
+    +----------+----------+
+               |
+               v
+    +------------------+     +---------------------+
+    | Observation      |     | Context Engine      |
+    | digests bind the |---->| data only, nothing  |
+    | approval token   |     | is sent anywhere    |
+    +------------------+     +---------------------+
+
+  MUST capture only with the OS permissions granted (screen recording,
+  accessibility). A missing permission raises Error PermissionMissing and the
+  surface prompts the user.
+  MUST compute screen_digest and ax_digest over the exact bytes captured for
+  this observation.
+  MUST NOT transmit captures anywhere; callers receive data only.
+  MUST NOT include keystrokes or clipboard content in an observation.
+
+  example fresh-observation
+    observe a Finder window => an Observation with distinct screen_digest and
+    ax_digest for the captured bytes
+
+feature Inject
+  input: core.Action
+  output: None
+
+  architecture inject
+    +---------------------+
+    | OS Drivers          |
+    | validate, inject    |
+    +----------+----------+
+               |
+               v
+    +------------------+     +---------------------+
+    | Target app       |     | Fail closed         |
+    | receives input   |     | if target is gone   |
+    +------------------+     +---------------------+
+
+  MUST accept only the declared core.ActionKind values and MUST resolve the
+  target in the current accessibility tree before injecting.
+  MUST refuse an action whose target element no longer exists with Error
+  TargetGone (fail closed).
+  MUST inject only the approved action's arguments. Nothing else is typed,
+  clicked, or scrolled.
+  MUST NOT read or log keystrokes beyond the executed action.
+  MUST be reachable only from core.action-executor after policy consumption;
+  surfaces, model components, and MCP callers MUST NOT reach the injection
+  driver directly.
+
+  example target-gone
+    the approved Click targets a dialog that closed => TargetGone, nothing is
+    injected, and the run pauses
+
+  Expected failures across both features: PermissionMissing,
+  CaptureUnavailable, TargetGone, DriverError.

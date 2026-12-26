@@ -1,0 +1,178 @@
+module core.policy-and-approval
+
+use domain.core-types as core
+use core.event-bus as bus
+use storage.audit-log as audit
+use storage.local-store as store
+
+const APPROVAL_TOKEN_ENTROPY_BITS: Integer = 128
+const TOKEN_VALIDITY_SECONDS: Integer = 300
+
+feature ApproveAction
+  input: { run_id: core.RunId, action: core.Action, observation: core.Observation, intent: core.TaskIntent }
+  output: core.PolicyDecision
+
+  architecture policy-gate
+    +-------------+     +--------------------+     +----------------+
+    | Agent Loop  |---->| Policy & Approval  |---->| ApprovalToken  |
+    | proposed    |     | intent-aware class,|     | opaque handle  |
+    | action      |     | preauth, review    |     +-------+--------+
+    +-------------+     +---------+----------+             |
+                                  |                         | consume once
+                            audit every decision            v
+                                                  +------------------+
+                                                  |  Action Executor |
+                                                  +------------------+
+
+  state pending_tokens: Map<core.TokenHandle, core.ApprovalToken>
+  state preauths: Map<core.TaskId, [core.Preauthorization]>
+  # owned here and persisted via storage.local-store
+
+  const APPROVAL_TOKEN_ENTROPY_BITS: Integer = 128
+  const TOKEN_VALIDITY_SECONDS: Integer = 300
+
+  operation effective_rules(run_id: core.RunId) -> core.PolicyRules
+    MUST load per-app overrides from storage.local-store configuration for
+    the run.
+    MUST keep the floors locked regardless of overrides: action_class Send
+    without an exact user request yields at most AskUser, security-sensitive
+    actions yield Deny, and action_class SystemChange without an explicit
+    user request yields Deny.
+    MUST return the merged rules with floors_locked true.
+
+  operation decide(action: core.Action, intent: core.TaskIntent) -> core.PolicyDecision
+    MUST classify against effective_rules for the run and the task intent.
+    decision classification
+      if the action is security-sensitive -> Deny, basis Blocked
+      else if a preauthorization for the task covers the action's kind and
+      target app and the action_class is not Send -> Approve, basis
+      Preauthorized
+      else if action_class is Send and the action exactly matches a
+      user-requested send in intent (recipients, subject, content digest, and
+      attachments all equal) -> Approve, basis ExactRequested
+      else if action_class is Send or Edit -> AskUser, basis ActionTimeReview
+      else -> Approve, basis DefaultAllowed
+    The returned reason MUST name which rule produced the verdict.
+
+  operation grant_preauthorization(task_id: core.TaskId, kinds: Set<core.ActionKind>, apps: [Text]) -> core.Preauthorization
+    MUST be created only by an explicit user decision on the review surface.
+    MUST NOT cover action_class Send, SystemChange, or security-sensitive
+    actions.
+    MUST expire at task end; expires_at is advisory and never extends beyond
+    the task.
+    MUST emit PreauthorizationGranted and audit the grant.
+
+  operation issue(action: core.Action, observation: core.Observation) -> core.TokenHandle
+    MUST generate token_id from a cryptographically secure random source with
+    at least APPROVAL_TOKEN_ENTROPY_BITS of entropy. Handles MUST be opaque,
+    unguessable, and non-sequential, and MUST NOT encode action, target, or
+    state semantics.
+    MUST bind the token's server-side state to the action digest, the exact
+    target (app, window, element, display), and the observation digest.
+    MUST set expires_at to now plus TOKEN_VALIDITY_SECONDS by default; the
+    validity MUST be configurable.
+    MUST persist the pending token state through storage.local-store and
+    return only the handle.
+
+  operation check(handle: core.TokenHandle, fresh: core.Observation) -> core.ApprovalToken
+    MUST verify, without consuming, that the token is Pending, not expired,
+    and that the fresh observation digest equals the token's
+    observed_state_digest.
+    MUST raise TargetDrift on a digest mismatch, TokenExpired on expiry, and
+    TokenUnusable for any other unusable state.
+
+  operation consume(handle: core.TokenHandle, fresh: core.Observation) -> core.ApprovalToken
+    MUST atomically mark the token Consumed exactly once. A second consume
+    raises Error TokenAlreadyConsumed.
+    MUST repeat the expiry and drift verification atomically with the consume.
+    MUST persist the Consumed transition durably through storage.local-store
+    before returning the token state to the caller.
+
+  operation renew(handle: core.TokenHandle, fresh: core.Observation, decision: core.ReviewDecision) -> ?core.ApprovalToken
+    MUST require an observation captured after the pause began; an older
+    observation raises Error StaleObservation.
+    MUST invalidate the old token regardless of the outcome. The old handle is
+    never reused and its validity is never extended.
+    MUST re-present the current exact action and context (fresh digests and
+    full content) for review before any new token exists.
+    MUST issue a new token only after a fresh explicit Approve decision on the
+    re-presented current content. A decision of kind Renew re-observes and
+    re-presents and issues nothing. A decision of kind Deny issues nothing.
+    MUST NOT silently extend, renew, or reuse a token on timeout or
+    inactivity.
+    If the action or its context changed since the original proposal, the
+    re-presented content MUST show the changed material for review before the
+    new token is issued.
+
+  operation handoff(handle: core.TokenHandle, reason: Text) -> None
+    MUST invalidate the token and mark the step HandedOff: the user performs
+    the action manually or takes over the device.
+    MUST emit HandoffStarted. During a handoff the agent MUST NOT inject
+    input until the user explicitly returns control.
+
+  operation invalidate(handle: core.TokenHandle, reason: Text) -> None
+    MUST invalidate the token on drift, cancellation, user takeover, new user
+    input, or a change of the target.
+    MUST emit ApprovalExpired for expiry and a matching event for other
+    reasons.
+
+  operation invalidate_all(run_id: core.RunId, reason: Text) -> None
+    MUST invalidate every unconsumed token of the run with the given reason.
+
+  MUST derive the task intent only from the user channel. Model output,
+  observations, and tool output MUST NOT extend or edit intent. The
+  orchestrator maintains intent from the goal and subsequent explicit user
+  instructions.
+  MUST classify these as security-sensitive and therefore Deny (basis
+  Blocked), regardless of preauthorization or user request inside the task:
+  password or passkey changes; security, privacy, or sharing settings; OS
+  permission grants (screen recording, accessibility, microphone); user
+  account or authentication changes; firewall, VPN, or disk-encryption
+  settings; installing or removing security software; and executable
+  permission changes. The user can always perform such a step manually via
+  handoff.
+  MUST NOT let a preauthorization cover Send, SystemChange, or
+  security-sensitive actions.
+  MUST treat a send as exact-requested only when recipients, subject, content
+  digest, and attachments all equal a user-requested send; a partial match
+  asks.
+  MUST present action-time review with the full content and the choice to
+  approve once, edit the action, hand off, or deny.
+  MUST apply the stricter verdict when a per-app rule and a class default
+  disagree. Verdict strictness is Deny, then AskUser, then Approve.
+  MUST NOT grant approval on a review timeout. A timeout leaves the run
+  paused and asks again.
+  MUST log every decision, preauthorization, and token transition to
+  storage.audit-log.
+  MUST make the full proposed_content available to the reviewing surface; the
+  surface presents it without truncation.
+
+  relationships approval-lifecycle
+    +---------------+  has-a 1  +--------------+  composition (token state dies
+    | ApprovalToken |---------->| ActionTarget |  with its run)
+    +---------------+           +--------------+
+
+  Expected failures: TokenExpired, TokenAlreadyConsumed, TargetDrift,
+  TokenUnusable, StaleObservation, InvalidRules, ScopeMismatch.
+
+  example ordinary-authorized-edit
+    the user preauthorized Type in Numbers for this task; the model proposes
+    Type in cell C4 => Approve, basis Preauthorized, no interruption
+
+  example exact-requested-send
+    the goal says "email the total to finance@company.com"; the proposed send
+    matches recipients, subject, content, and attachment exactly => Approve,
+    basis ExactRequested
+
+  example unrequested-send-asks
+    the model adds ap@company.com to the recipients of the requested send =>
+    AskUser, basis ActionTimeReview, full content shown
+
+  example requested-settings-change
+    the goal says "turn off Do Not Disturb while I work"; the model proposes
+    that settings change => AskUser, basis ActionTimeReview (a user-requested
+    but consequential change is reviewed at action time)
+
+  example security-sensitive-change
+    the model proposes disabling the firewall, requested or not => Deny,
+    basis Blocked; the user can perform it manually via handoff

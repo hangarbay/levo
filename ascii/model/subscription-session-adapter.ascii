@@ -1,0 +1,41 @@
+module model.subscription-session-adapter
+
+use domain.core-types as core
+use model.provider-adapter-spi as spi
+use model.credential-broker as creds
+
+feature CompleteSubscriptionSession
+  input: core.ModelRequest
+  output: core.ModelResponse
+
+  architecture subscription-adapter
+    +----------------------------+
+    | Subscription session       |
+    | adapter                    |
+    +-------------+--------------+
+                  |
+                  v
+    +---------------------+     +---------------------+
+    | Credential broker   |     | Official surface:   |
+    | refresh token only  |     | OAuth app, CLI      |
+    +---------------------+     | sign-in, or a       |
+                                | plan-included API   |
+                                +---------------------+
+
+  MUST use only officially supported automation surfaces: OAuth app
+  authorization, provider CLI sign-in, or a plan-included API endpoint.
+  MUST store only the refresh token or equivalent in the OS keychain through
+  model.credential-broker. Passwords MUST NOT be requested or stored.
+  MUST run an eligibility probe at registration and after failures. A plan
+  without a supported automation surface is reported Error UnsupportedPlan and
+  the provider is hidden from the registry. It is never scraped.
+  MUST respect plan rate limits and terms; quota exhaustion pauses the run.
+  MUST NOT automate or simulate the provider's chat UI.
+
+  example unsupported-plan
+    the user signs in to a consumer chat plan with no API or CLI surface =>
+    UnsupportedPlan and the provider is hidden from the registry
+
+  example plan-supported
+    the plan exposes a plan-included API endpoint => the adapter probes it with
+    synthetic data and reports capabilities and quota to the registry

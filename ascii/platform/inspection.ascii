@@ -1,0 +1,44 @@
+module platform.inspection
+
+use domain.core-types as core
+use platform.os-drivers as os
+use core.event-bus as bus
+
+feature Inspect
+  input: { target: core.ActionTarget, region: ?Text }
+  output: core.Observation
+
+  architecture inspection
+    +---------------------+
+    | Inspection          |
+    | high-res, on demand |
+    +----------+----------+
+               |
+               v
+    +---------------------+     +---------------------+
+    | High-res capture +  |     | Local retention     |
+    | AX element details  |---->| only; egress rules  |
+    +---------------------+     | unchanged           |
+                                +---------------------+
+
+  MUST capture a high-resolution observation of the requested element or
+  region on demand, initiated by the user or by the agent.
+  MUST include the element's accessibility details (role, label, value, and
+  bounds) when the AX tree provides them.
+  MUST count an agent-initiated inspection as an observation against the
+  run's step budget; a user-initiated inspection does not.
+  MUST keep inspection captures local under the task's retention policy; the
+  same redaction and consent rules apply if any of it would leave the device.
+  MUST NOT use inspection to bypass policy: what the agent does with what it
+  sees still goes through propose, approve, execute.
+  SHOULD prefer inspecting a single element or small region over the full
+  screen.
+
+  example inspect-before-typing
+    a table cell shows truncated text; the agent inspects the cell =>
+    a high-res observation with the AX value is returned locally and the
+    following action still needs normal approval
+
+  example user-inspect
+    the user inspects a chart region => the capture is returned and shown,
+    and the run budget is unchanged

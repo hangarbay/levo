@@ -1,0 +1,35 @@
+module model.local-runtime-adapter
+
+use domain.core-types as core
+use model.provider-adapter-spi as spi
+
+feature CompleteLocal
+  input: core.ModelRequest
+  output: core.ModelResponse
+
+  architecture local-adapter
+    +-----------------+
+    | Local adapter   |
+    | loopback only   |
+    +--------+--------+
+             |
+             v
+    +---------------------+     +---------------------+
+    | Credential broker   |     | Local runtime       |
+    | optional mTLS handle|     | Ollama / llama.cpp  |
+    +---------------------+     | / vLLM / LM Studio  |
+                                +---------------------+
+
+  MUST connect only to loopback or a locally bound socket and MUST NOT open
+  outbound network connections.
+  MUST use the OpenAI-compatible endpoint the user configured and verify it
+  with a synthetic health probe before first use and after failures.
+  MUST report a stopped or unreachable runtime as ProviderUnavailable.
+  MUST NOT fall back to a cloud provider. Fallback decisions belong to
+  model.model-gateway with per-task consent.
+  MUST NOT require or store a secret. An optional local mTLS certificate
+  arrives as a model.credential-broker handle.
+
+  example runtime-stopped
+    the runtime at localhost:11434 is stopped => ProviderUnavailable, the
+    gateway pauses the run and asks the user

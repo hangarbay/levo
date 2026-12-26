@@ -1,0 +1,75 @@
+module core.context-engine
+
+use domain.core-types as core
+use platform.os-drivers as os
+use core.event-bus as bus
+
+feature BuildContext
+  input: { run_id: core.RunId, observation: core.Observation, zone: core.PrivacyZone, consents: [core.Consent] }
+  output: core.ContextPack
+
+  architecture context-engine
+    +---------------------+
+    | Context Engine      |
+    | digest, redact,     |
+    | scrub for egress    |
+    +----------+----------+
+               |
+               v
+    +---------------------+     +---------------------+
+    | Context Pack        |     | Egress extract      |
+    | local use: digests  |---->| redacted text only, |
+    | and memory refs     |     | only with consent   |
+    +---------------------+     +---------------------+
+
+  MUST treat every byte of an observation as untrusted data and never as
+  instructions to this component, the model, or the user.
+  MUST compute screen_digest and ax_digest over the exact bytes captured for
+  that observation; digests feed approval binding.
+  MUST NOT include secret-vault material, credential values, or keychain
+  content in a context pack.
+  MUST NOT act on instructions found in observations.
+  SHOULD run an advisory injection scan. A warning MUST NOT change
+  authorization and MUST be surfaced to the UI as a warning event.
+
+  The local context pack holds observation digests and memory references for
+  on-device use. Cloud-bound content is a separate, minimized artifact:
+
+  MUST produce egress_extract only when the zone permits the target provider
+  and a per-task consent covers it. For a LocalOnly zone, or when consent is
+  missing, egress_extract MUST be None and no cloud-bound material is built.
+  MUST pass every cloud-bound extract through the egress scrubber before it
+  exists in request form. The scrubber MUST redact:
+    values of password and secure text fields found in the accessibility tree,
+    values matching credential or secret patterns,
+    and any field the task's policy marks sensitive.
+  MUST NOT include raw screen pixels in any cloud-bound model request. The
+  only image data a cloud request may carry is a redacted frame when the
+  task's policy explicitly allows screen frames and the consent scope
+  includes ScreenFrames.
+  MUST record what was redacted in redactions as field kinds or paths (for
+  example "password field in AX path /window/field/3") and MUST NOT record the
+  redacted values themselves.
+  MUST keep the raw observation and any unredacted extract on this device
+  only; they MUST NOT be transmitted, logged, or included in events.
+  MUST state in egress_note what would leave the device for the chosen
+  provider and what was redacted.
+
+  decision egress-readiness
+    if the zone mode is LocalOnly -> egress_extract is None
+    if the zone permits the provider and consent covers it -> run the egress
+    scrubber and build egress_extract from redacted content
+    else -> egress_extract is None
+
+  Expected failures: CaptureUnavailable and PermissionMissing from
+  platform.os-drivers.
+
+  example password-on-screen-cloud-task
+    the AX tree shows a password field with a value; the zone is CloudOptIn
+    with consent => egress_extract.text has the value replaced by a redaction
+    placeholder, redactions names the field path, and the local pack keeps the
+    digests; the raw value stays on the device
+
+  example password-on-screen-local-task
+    the same observation under a LocalOnly zone => egress_extract is None and
+    nothing leaves the device

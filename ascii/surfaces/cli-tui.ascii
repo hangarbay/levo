@@ -1,0 +1,26 @@
+module surfaces.cli-tui
+
+use domain.core-types as core
+use core.session-orchestrator as orch
+
+feature TextControl
+  input: Text
+  output: Text
+  # commands in, rendered run state out
+
+  architecture cli-tui
+    +----------------+     +----------------------+     +----------------+
+    | Terminal user  |---->| Session Orchestrator |---->| Text render of |
+    | commands, keys | cmd | same core as the GUI |     | states/events  |
+    +----------------+     +----------------------+     +----------------+
+
+  MUST expose the same start, steer, pause, resume, and cancel commands as the
+  desktop app with identical semantics.
+  MUST NOT offer a weaker approval path than the desktop app.
+  MUST fail closed in non-interactive mode: a sensitive step pauses the run
+  and the process reports a pause exit status; there is no auto-yes.
+  MUST render run state, budget, and review decisions as text.
+
+  example non-interactive-sensitive
+    a scripted run reaches a Send action => the run pauses, the process exits
+    with the pause status, and no email is sent

@@ -1,0 +1,64 @@
+module core.action-executor
+
+use domain.core-types as core
+use platform.os-drivers as os
+use core.policy-and-approval as policy
+use storage.local-store as store
+
+feature ExecuteAction
+  input: { action: core.Action, handle: core.TokenHandle, fresh: core.Observation }
+  output: core.StepOutcome
+
+  architecture executor
+    +-------------+     +-----------------+     +--------------+
+    | Agent Loop  |---->| Action Executor |---->| OS Drivers   |
+    | approved    |     | consume once,   |     | input + AX   |
+    | action+token|     | scope, verify   |     +--------------+
+    +-------------+     +--------+--------+
+                                |
+                       checkpoint outcome
+                                v
+                        +----------------+
+                        |  Local Store   |
+                        +----------------+
+
+  MUST consume the approval token exactly once by calling
+  core.policy-and-approval.consume(handle, fresh) and MUST NOT dispatch
+  anything when that call raises. The consume is the authoritative atomic
+  gate for drift, expiry, and single use; this module MUST NOT duplicate or
+  weaken that decision.
+  MUST NOT dispatch until policy.consume has returned successfully, which by
+  contract means the Consumed transition is durable in storage.local-store.
+  MUST dispatch only action kinds the OS driver layer explicitly supports and
+  reject others with Error UnsupportedAction.
+  MUST NOT run shell commands, arbitrary network requests, or MCP tool calls.
+  Such capabilities are separate, explicitly approved features.
+  MUST record the outcome checkpoint through storage.local-store after the OS
+  call returns or fails.
+  MUST verify the postcondition with a fresh observation after the action.
+  An unverifiable postcondition raises PostconditionUnverified and the run
+  pauses.
+  MUST NOT retry an OS action whose outcome is unknown. Recovery asks the
+  user.
+  MUST treat the window between the final verification and the injected OS
+  event as irreducible: verify immediately before dispatch and MUST NOT add
+  retries or compensating actions after a drift or TargetGone signal.
+
+  decision execute
+    state := policy.consume(handle, fresh)
+    if the action kind is unsupported -> raise UnsupportedAction
+    else -> dispatch through platform.os-drivers, then verify the
+    postcondition, then persist the outcome
+
+  Expected failures: TokenUnusable, TargetDrift, TokenExpired,
+  TokenAlreadyConsumed, UnsupportedAction, PostconditionUnverified,
+  DriverError.
+
+  example click-once
+    policy.consume succeeds durably, Click is dispatched, and the
+    postcondition is observed => StepOutcome Executed and the run continues
+
+  example crash-between-consume-and-dispatch
+    policy.consume persists the Consumed transition, then the process crashes
+    before dispatch => on restart the step is PausedForReview with an unknown
+    outcome and no retry without the user

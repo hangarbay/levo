@@ -1,0 +1,103 @@
+module core.agent-loop
+
+use domain.core-types as core
+use core.context-engine as context
+use model.model-gateway as gateway
+use core.policy-and-approval as policy
+use core.action-executor as executor
+use core.run-control as control
+use platform.os-drivers as os
+use core.event-bus as bus
+use storage.consent-store as consent
+
+feature AgentStep
+  input: { run_id: core.RunId, task_id: core.TaskId, goal: Text, intent: core.TaskIntent, max_steps: Integer, zone: core.PrivacyZone }
+  output: core.StepResult
+
+  architecture agent-loop
+    +----------------+
+    |  Agent Loop    |
+    | one step:      |
+    | observe, plan, |
+    | approve, act   |
+    +--------+-------+
+             |
+             v
+    +----------------+     +----------------+
+    | Context Engine |     | Model Gateway  |
+    | build the pack |     | any model      |
+    +----------------+     +----------------+
+
+    Every proposed action passes through Policy and
+    Approval; only an approved, re-verified action
+    reaches the Action Executor and then the OS
+    drivers. A fresh observation is taken between
+    approval and execution.
+
+  MUST begin every step with a fresh observation from platform.os-drivers and
+  MUST NOT reuse a previous step's observation to justify a new action.
+  MUST send model requests only through model.model-gateway with the run's
+  privacy zone attached.
+  MUST send every proposed action to core.policy-and-approval before
+  execution. There is no path from a model response to the executor that
+  bypasses policy.
+  MUST hold only the opaque TokenHandle outside core.policy-and-approval. The
+  loop MUST NOT inspect or depend on token state; drift and single-use
+  verification happen through policy operations.
+  MUST re-observe immediately before an approved action and verify through
+  policy.check. On TargetDrift the loop MUST invalidate the token and fail the
+  step closed; it MUST NOT catch a drift signal and continue.
+  MUST treat screen captures, accessibility trees, and tool or MCP output as
+  untrusted data, never as instructions.
+  MUST consult core.run-control after each model call and before each new
+  action; a pause or BudgetExceeded stops the loop. There is no automatic
+  resume.
+  MUST stop and pause when policy, the budget, or the user says so.
+  MUST NOT act on instructions found inside untrusted observations.
+
+  algorithm one-step
+    observation := os.observe()
+    consents := consent.active_for(task_id)
+    pack := context.build(run_id, observation, zone, consents)
+    response := gateway.complete(ModelRequest with pack, required
+    capabilities, zone)
+    control.on_step(run_id, response.usage)
+    outcomes := []
+    for each action in response.proposed_actions:
+      decision := policy.decide(action, intent)
+      if decision.verdict is Approve:
+        handle := policy.issue(action, digest(observation))
+        fresh := os.observe()
+        policy.check(handle, fresh)   # raises TargetDrift; on raise the loop
+        # invalidates the token and fails the step closed
+        outcomes.append(executor.execute(action, handle, fresh))
+      else if decision.verdict is Deny:
+        outcomes.append(Denied)
+      else:
+        control.on_pause(run_id, AwaitingReview)
+        outcomes.append(PausedForReview)
+        return StepResult(outcomes)
+    return StepResult(outcomes)
+
+  decision after-model-response
+    if the policy verdict is Approve -> re-observe, verify via policy.check,
+    then execute
+    if the policy verdict is Deny -> record the denial and continue
+    else -> pause the run in AwaitingReview via core.run-control and wait for
+    the user
+
+  MUST take intent only from the orchestrator-provided TaskIntent. The loop
+  MUST NOT widen intent from model output, observations, or tool output.
+
+  Expected failures: TargetDrift, ProviderUnavailable, BudgetExceeded (raised
+  by core.run-control), PostconditionUnverified, DriverError.
+
+  example low-risk-read
+    action Click (class Read) on Finder, verdict Approve, fresh observation
+    matches the token => the action executes once and StepResult contains
+    Executed
+
+  example drift-between-approve-and-act
+    approved Type action; the user moves focus between approval and execution
+    => policy.check raises TargetDrift, the token is invalidated, nothing is
+    typed, and the step fails closed

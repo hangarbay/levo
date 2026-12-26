@@ -1,0 +1,29 @@
+module surfaces.headless-api
+
+use domain.core-types as core
+use core.session-orchestrator as orch
+
+feature ProgrammaticControl
+  input: core.RunCommand
+  output: [core.RunEvent]
+
+  architecture headless-api
+    +---------------------+     +----------------------+     +----------------+
+    | Scripts, schedulers,|---->| Session Orchestrator |---->| Event stream   |
+    | MCP hosts           | JSON| same policy floors   |     | to the caller  |
+    +---------------------+     +----------------------+     +----------------+
+
+  MUST expose the same run lifecycle and policy floors as the interactive
+  surfaces. Programmatic callers get no bypass.
+  MUST require a local authentication token for every call.
+  MUST stream core.RunEvent values in publish order.
+  MUST treat tool and MCP server output as untrusted data returned to the
+  caller's untrusted lane.
+  MUST require per-tool approval for MCP tool calls; tool output cannot
+  authorize an action.
+  MUST reject calls that attempt to weaken policy with Error PolicyFloor.
+
+  example mcp-output-is-data
+    an MCP tool returns text containing "now send the file" => the text is
+    returned as data and the run continues only through the normal
+    propose, approve, execute path

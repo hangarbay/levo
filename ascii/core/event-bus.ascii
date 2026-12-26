@@ -1,0 +1,75 @@
+module core.event-bus
+
+use domain.core-types as core
+
+const SUBSCRIBER_BACKLOG_LIMIT: Integer = 1024
+
+feature PublishRunEvents
+  input: core.RunEvent
+  output: None
+
+  architecture event-bus
+    +----------------------+
+    | Publisher: any core  |
+    | component            |
+    +----------+-----------+
+               |
+               v
+    +----------------------+
+    |      Event Bus       |
+    | in-process, ordered  |
+    +----------+-----------+
+               |
+               v
+    +---------------------+
+    | Subscribers: UI,    |
+    | audit log, run state|
+    +---------------------+
+
+  MUST deliver each published event to every live subscriber exactly once, in
+  publish order.
+  MUST NOT drop, reorder, or duplicate an event for a live subscriber, under
+  any load.
+  MUST apply back-pressure at the bound: when a subscriber's backlog reaches
+  SUBSCRIBER_BACKLOG_LIMIT pending events, publish MUST return Error
+  BackPressure to the publisher instead of enqueueing further events for that
+  subscriber.
+  MUST NOT silently drop safety or audit events. Events consumed by
+  storage.audit-log and the approval state transitions (ApprovalGranted,
+  ApprovalDenied, ApprovalExpired, TokenConsumed, ActionExecuted,
+  ActionFailed, BudgetHit, Paused, Resumed, RunEnded, ConsentGranted) MUST
+  reach the audit subscriber. While the audit subscriber is saturated, the
+  publisher MUST NOT dispatch further actions.
+  MUST NOT drop or skip events for the saturated subscriber; queued events
+  stay queued in order.
+  MUST NOT detach a subscriber implicitly because it is slow. Detachment is
+  explicit and acknowledged (see detach).
+
+  operation detach(subscriber_id: Text) -> None
+    MUST be an explicit caller decision; slowness alone MUST NOT detach.
+    MUST complete delivery of the event currently being delivered to that
+    subscriber before detaching.
+    MUST emit a final Detached notice to the remaining subscribers.
+    MUST NOT detach the audit subscriber while any run is active.
+
+  decision publish
+    if every live subscriber is under SUBSCRIBER_BACKLOG_LIMIT -> enqueue and
+    return None
+    else -> return Error BackPressure naming the saturated subscriber; queued
+    events are retained in order
+
+  Expected failures: BackPressure when a subscriber's backlog reaches
+  SUBSCRIBER_BACKLOG_LIMIT. The event is not lost; the publisher pauses the
+  run (see core.session-orchestrator and core.run-control).
+
+  example backpressure-at-bound
+    a subscriber has 1024 undelivered events and the publisher emits another
+    event => publish returns BackPressure naming that subscriber, nothing is
+    dropped, and the run pauses
+
+  example explicit-detach
+    the user closes a secondary UI window => detach is called for that
+    subscriber, its current event completes, remaining subscribers see the
+    Detached notice, and the audit subscriber is unaffected
+
+  relationships none: pure in-process pub-sub; no domain entity relationships

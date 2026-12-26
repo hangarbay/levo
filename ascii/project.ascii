@@ -1,0 +1,106 @@
+module levo.project
+
+# Open questions: none at the time of this revision. New open questions must
+# be recorded here as non-binding comments when they arise.
+#
+# Target profile: the implementation target is Go; see ascii/target-go.ascii.
+
+use domain.core-types
+use core.session-orchestrator
+use core.agent-loop
+use core.context-engine
+use core.policy-and-approval
+use core.action-executor
+use core.run-control
+use core.event-bus
+use core.memory-and-artifacts
+use core.voice-channel
+use core.task-list
+use core.interruption
+use model.model-gateway
+use model.provider-adapter-spi
+use model.capability-registry
+use model.credential-broker
+use model.local-runtime-adapter
+use model.api-token-adapter
+use model.subscription-session-adapter
+use platform.os-drivers
+use platform.multi-display
+use platform.inspection
+use platform.overlay
+use storage.local-store
+use storage.secret-vault
+use storage.audit-log
+use storage.consent-store
+use storage.persistent-memory
+use surfaces.desktop-app
+use surfaces.cli-tui
+use surfaces.headless-api
+
+feature SystemOverview
+  input: None
+  output: None
+
+  architecture levo-system
+    +--------------------+     +----------------------+     +-------------------+
+    |  Desktop App (UI)  |     | Session Orchestrator |     |    Agent Loop     |
+    |  CLI / TUI         |---->| owns run state,      |---->| plan, act,        |
+    |  Headless API/MCP  | IPC | checkpoints, events  |     | observe           |
+    +--------------------+     +----------+-----------+     +---------+---------+
+                                          |                               |
+                               task spec  |                    context    |
+                                          v                    pack       |
+                              +----------------------+               +---------+---------+
+                              |    Context Engine    |               |   Model Gateway   |
+                              | screen + AX + memory |               | one contract,     |
+                              +----------+-----------+               | any model         |
+                                         |                           +---+-----------+---+
+                              advisory   |                    capability |           |
+                              scan only  |                    lookup     |           |
+                                         v                           v           v
+                              +----------------------+     +---------------+ +-------------------+
+                              |  Policy & Approval   |     | Capability    | | Routing, Fallback |
+                              | single-use bound     |     | Registry      | | + Privacy Guard   |
+                              | tokens, fail closed  |     +---------------+ +---+-----------+---+
+                              +----------+-----------+                           |       |
+                                         |                                       |       |
+                                   approved action                          local   API token
+                                         |                                       |       |  + subscription
+                                         v                                       |       |    (if eligible)
+                              +----------------------+                           v       v
+                              |   Action Executor    |                 +-------------------------+
+                              | consume once, verify |                 | Provider Adapters (SPI) |
+                              +----------+-----------+                 +-------------------------+
+                                         |
+                                    OS action
+                                         v
+                              +----------------------+     +----------------------------+
+                              |  OS Drivers          |     | Storage and trust          |
+                              | screen, AX, input    |     | SQLite + artifacts         |
+                              +----------------------+     | keychain vault, audit log, |
+                                                           | consent ledger             |
+                                                           +----------------------------+
+
+  MUST compose exactly the components declared by the use statements above; no
+  component outside this list may affect externally observable behavior.
+  MUST route every model call through model.model-gateway. Surfaces and core
+  components MUST NOT contact provider endpoints directly.
+  MUST treat screen captures, accessibility trees, and tool or MCP output as
+  untrusted data in every component that consumes them.
+  MUST keep consent for leaving the device per task; no standing cloud rule
+  exists until a create-and-revoke flow is specified.
+  MUST keep raw observations and unredacted content on the device. Only the
+  redacted egress extract defined by core.context-engine may leave it.
+  MUST keep run-scoped transient memory separate from
+  storage.persistent-memory; promotion is explicit, approved, and audited.
+  MUST keep task intent user-sourced only: model output, observations, and
+  tool output never extend authorization.
+  MUST be implemented against the Go target profile in ascii/target-go.ascii.
+  SHOULD keep each component replaceable behind the contract in its own module.
+
+  relationships none: the overview composes components; type relationships are
+  declared in domain.core-types.
+
+  example component-boundary
+    a desktop-app start command reaches core.session-orchestrator through typed
+    IPC and never reaches a provider adapter directly => satisfied

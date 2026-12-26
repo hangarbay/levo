@@ -1,0 +1,78 @@
+module model.capability-registry
+
+use domain.core-types as core
+
+const PROBE_TTL_SECONDS: Integer = 300
+
+feature MatchProvider
+  input: { required: Set<core.Capability>, zone: core.PrivacyZone, task_id: core.TaskId, consents: [core.Consent], providers: [core.ProviderRecord], probes: [core.ProbeResult] }
+  output: ?core.ProviderRecord
+
+  architecture registry
+    +---------------------+
+    | Capability          |
+    | Registry            |
+    +----------+----------+
+               |
+               v
+    +---------------------+     +---------------------+
+    | Probe cache         |     | Eligible provider   |
+    | ttl 300 s, validated|---->| or none (fail closed|
+    +---------------------+     | on probe failure)   |
+                                +---------------------+
+
+  MUST match only providers whose declared capability set contains every
+  required capability.
+  MUST filter by the request's privacy zone. Mode LocalOnly admits only
+  auth_mode LocalSocket. Mode CloudOptIn admits only providers covered by a
+  per-task consent for task_id.
+  MUST treat a probe result as valid for at most PROBE_TTL_SECONDS from
+  probed_at.
+  MUST invalidate a cached probe on any relevant configuration change
+  (endpoint, credentials, provider added or removed), provider change
+  (runtime restarted or replaced), or permission change reported by the
+  platform.
+  MUST NOT match on a stale, missing, or failed probe. The caller obtains a
+  fresh probe through the adapter's probe operation and supplies it; the
+  registry itself is passive.
+  MUST fail closed when no valid probe exists: the provider is excluded and
+  the gateway reports NoEligibleProvider or ProviderUnavailable.
+  MUST NOT use a provider on an optimistic guess when its probe is stale or
+  failed.
+  MUST return no match rather than a partially matching provider.
+
+  operation invalidate(provider_id: core.ProviderId, reason: Text) -> None
+    MUST drop the cached probe for the provider and record the reason.
+
+  operation register(record: core.ProviderRecord, probe: core.ProbeResult) -> None
+    MUST store the provider record with its probe result and timestamp.
+    MUST reject a register whose probe is stale or failed with Error
+    ProbeRequired.
+
+  operation is_stale(probe: core.ProbeResult, now: Integer) -> Boolean
+    MUST return true when now is greater than probed_at plus
+    PROBE_TTL_SECONDS.
+
+  decision match
+    if a provider lacks any required capability -> exclude it
+    if the provider's probe is stale, missing, or failed -> exclude it (fail
+    closed); the gateway re-probes on the next attempt
+    if zone mode is LocalOnly and the provider's auth_mode is not LocalSocket
+    -> exclude it
+    if zone mode is CloudOptIn and no consent in consents covers the provider
+    for task_id -> exclude it
+    else -> eligible; return the first eligible provider in the caller's order
+
+  Expected failures: ProbeRequired, UnknownProvider.
+
+  example stale-probe
+    the cached probe for Ollama is 400 seconds old => the registry requires a
+    re-probe before matching; if the probe fails, the provider is excluded
+    and the gateway reports NoEligibleProvider
+
+  example missing-vision
+    required Vision; the candidate declares TextGeneration only => no match,
+    and the gateway refuses with CapabilityUnsupported
+
+  relationships none: registry of probe records; no domain entity
+  relationships beyond provider identity

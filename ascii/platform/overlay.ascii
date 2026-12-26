@@ -1,0 +1,51 @@
+module platform.overlay
+
+use domain.core-types as core
+use core.event-bus as bus
+
+feature OverlayAndInk
+  input: core.Annotation
+  output: None
+
+  architecture overlay
+    +---------------------+
+    | Overlay layer       |
+    | highlights, arrows, |
+    | text, user ink      |
+    +----------+----------+
+               |
+               v
+    +---------------------+     +---------------------+
+    | Ephemeral visuals   |     | User ink becomes a  |
+    | above all windows   |     | steer note (confirm)|
+    +---------------------+     +---------------------+
+
+  operation annotate(annotation: core.Annotation) -> None
+    MUST render agent annotations as a non-interactive overlay above all
+    windows on the target display.
+    MUST NOT intercept, block, or alter input to underlying applications.
+    MUST NOT persist any annotation; annotations clear on step end, pause, or
+    an explicit Clear.
+
+  operation clear(task_id: core.TaskId) -> None
+    MUST remove all annotations for the task immediately.
+
+  operation ingest_ink(stroke: core.Annotation) -> None
+    MUST capture user ink as data attributed to author User.
+    MUST turn user ink into a pending steer note that the user confirms with
+    one action; ink MUST NOT execute anything on its own.
+    MUST NOT treat ink as model output or untrusted screen data; it is user
+    input once confirmed.
+    MUST NOT log stroke images unless the task's retention policy allows
+    screenshots; the audit record notes that ink was used.
+
+  MUST bound overlay drawing to the target display's bounds.
+  MUST NOT keep overlays alive across runs.
+
+  example agent-highlight
+    the agent highlights cell C4 while asking for approval => a highlight
+    overlay shows on the target display and disappears when the step ends
+
+  example user-ink-correction
+    the user circles a different row => a pending steer note is offered; after
+    the user confirms, the correction pauses the run and updates intent

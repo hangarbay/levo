@@ -1,0 +1,252 @@
+module domain.core-types
+
+# Shared vocabulary for all Levo components. Values are logical; target
+# profiles map them without erasing the documented distinctions.
+# Timestamps are Unix epoch seconds, UTC.
+
+type TaskId = Text
+type RunId = Text
+type StepId = Text
+type ProviderId = Text
+type ModelId = Text
+
+enum RunState
+  Running
+  AwaitingReview
+  BudgetPaused
+  NeedsReview
+  Ended
+  Cancelled
+
+enum PauseReason
+  AwaitingReview
+  BudgetHit
+  NeedsReview
+  BackPressure
+
+enum StepOutcome
+  Executed
+  Denied
+  Skipped
+  Failed
+  PausedForReview
+  HandedOff
+
+enum ActionClass
+  Read
+  Edit
+  Send
+  SystemChange
+
+enum ActionKind
+  Click
+  Type
+  Scroll
+  KeyPress
+  OpenApp
+  FocusWindow
+  ReadScreen
+  RunShortcut
+
+enum RiskLevel
+  Low
+  Sensitive
+
+enum PolicyVerdict
+  Approve
+  AskUser
+  Deny
+
+enum ApprovalState
+  Pending
+  Granted
+  Denied
+  Expired
+  Consumed
+  Invalidated
+
+enum AuthMode
+  LocalSocket
+  ApiKey
+  SubscriptionSession
+
+enum Capability
+  Vision
+  TextGeneration
+  ToolCalls
+  ComputerUse
+  Streaming
+
+enum PrivacyMode
+  LocalOnly
+  CloudOptIn
+
+enum ConsentScope
+  RedactedContext
+  ScreenFrames
+  FileContents
+  Transcription
+
+enum RunCommandKind
+  Start
+  Steer
+  Review
+  Pause
+  Resume
+  Cancel
+
+enum ReviewDecisionKind
+  Approve
+  Deny
+  Renew
+
+enum MemoryScope
+  Task
+  User
+
+enum UtteranceSource
+  Typed
+  LiveVoice
+
+enum TaskState
+  Queued
+  Active
+  Done
+  Failed
+  Cancelled
+
+enum InterruptionKind
+  Esc
+  StopCommand
+  Takeover
+  InputHeld
+  InputReleased
+
+enum AnnotationKind
+  Highlight
+  Arrow
+  Text
+  Ink
+
+enum AnnotationAuthor
+  Agent
+  User
+
+enum AuthorizationBasis
+  Preauthorized
+  ExactRequested
+  ActionTimeReview
+  DefaultAllowed
+  Blocked
+
+enum RunEventType
+  TaskStarted
+  StepStarted
+  ActionProposed
+  ApprovalRequested
+  ApprovalGranted
+  ApprovalDenied
+  ApprovalExpired
+  TokenConsumed
+  ActionExecuted
+  ActionFailed
+  ProviderFailed
+  ConsentRequested
+  ConsentGranted
+  ConsentRevoked
+  PreauthorizationGranted
+  HandoffStarted
+  BudgetHit
+  Paused
+  Resumed
+  SubscriberDetached
+  RunEnded
+
+type ActionTarget = { app: Text, window_title: ?Text, element_id: ?Text, display_id: ?Text }
+
+type Action = { action_id: StepId, kind: ActionKind, action_class: ActionClass, target: ActionTarget, arguments: Map<Text, Text>, proposed_content: ?Text, risk: RiskLevel }
+
+type Observation = { captured_at: Integer, screen_digest: Text, ax_digest: Text }
+
+type TokenHandle = Text
+# opaque, cryptographically random, single-use handle to approval state held
+# by core.policy-and-approval; it carries no readable semantics
+
+type ApprovalToken = { token_id: TokenHandle, run_id: RunId, step_id: StepId, action_digest: Text, target: ActionTarget, observed_state_digest: Text, expires_at: Integer, state: ApprovalState }
+
+type RunBudget = { max_steps: Integer, wall_clock_seconds: Integer, cost_milli: Integer, max_retries: Integer }
+
+type BudgetAdjustment = { steps: ?Integer, wall_clock_seconds: ?Integer, cost_milli: ?Integer, max_retries: ?Integer }
+
+type PrivacyZone = { mode: PrivacyMode, allowed_providers: Set<ProviderId> }
+
+type Consent = { task_id: TaskId, provider_id: ProviderId, scopes: Set<ConsentScope>, granted_at: Integer }
+
+type ModelRequest = { run_id: RunId, step_id: StepId, context_digest: Text, required_capabilities: Set<Capability>, privacy_zone: PrivacyZone }
+
+type Usage = { tokens_in: Integer, tokens_out: Integer, cost_milli: Integer }
+
+type ModelResponse = { proposed_actions: [Action], thought: ?Text, usage: Usage }
+
+type ProviderRecord = { provider_id: ProviderId, model_id: ModelId, capabilities: Set<Capability>, auth_mode: AuthMode, context_limit: Integer, latency_class: Text }
+
+type CredentialHandle = { provider_id: ProviderId, auth_mode: AuthMode, handle_id: Text }
+
+type RunCommand = { kind: RunCommandKind, run_id: ?RunId, goal: ?Text, privacy_zone: ?PrivacyZone, budget: ?RunBudget, adjustment: ?BudgetAdjustment, note: ?Text, review: ?ReviewDecision }
+
+type ReviewDecision = { token_id: Text, kind: ReviewDecisionKind }
+
+type ContextPack = { run_id: RunId, goal: Text, observations: [Observation], memory_refs: [Text], egress_note: Text, redactions: [Text], egress_extract: ?EgressExtract }
+
+type EgressExtract = { text: Text, redactions: [Text] }
+# the only content shape a cloud-bound model request may carry; raw screen
+# pixels and unredacted accessibility trees never leave the device
+
+type StepResult = { step_id: StepId, outcomes: [StepOutcome] }
+
+type RunEvent = { type: RunEventType, at: Integer, payload: Map<Text, Text> }
+
+type RetentionPolicy = { store_screenshots: Boolean, ttl_seconds: Integer, delete_at_task_end: Boolean }
+
+type Checkpoint = { run_id: RunId, step_id: StepId, observation: ?Observation, action: ?Action, token_id: ?Text, outcome: ?StepOutcome }
+
+type PolicyRule = { app: Text, verdict: PolicyVerdict }
+
+type PolicyRules = { rules: [PolicyRule], floors_locked: Boolean }
+
+type PolicyDecision = { verdict: PolicyVerdict, basis: AuthorizationBasis, reason: Text }
+
+type Preauthorization = { task_id: TaskId, kinds: Set<ActionKind>, apps: [Text], granted_at: Integer, expires_at: ?Integer }
+# expires_at None means valid until task end
+
+type SendRequest = { recipients: [Text], subject: ?Text, content_digest: Text, attachments: [Text] }
+
+type TaskIntent = { goal: Text, sends: [SendRequest], requested_changes: [Text] }
+# built only from user-channel statements; model output never extends it
+
+type DisplayInfo = { display_id: Text, is_active: Boolean, bounds: Text }
+
+type Annotation = { annotation_id: Text, kind: AnnotationKind, target: ?ActionTarget, region: ?Text, stroke: ?Bytes, created_by: AnnotationAuthor, created_at: Integer }
+
+type ProbeResult = { provider_id: ProviderId, reachable: Boolean, auth_valid: Boolean, capabilities: Set<Capability>, probed_at: Integer, synthetic: Boolean }
+
+type MemoryEntry = { key: Text, scope: MemoryScope, task_id: ?TaskId, value: Text, updated_at: Integer }
+# Task-scope entries carry task_id and are visible only within that task;
+# User-scope entries have task_id None and are visible across tasks
+
+relationships shared-vocabulary
+  +---------------+  has-a 1  +--------------+
+  | ApprovalToken |---------->| ActionTarget |
+  +---------------+           +--------------+
+
+  +--------+  has-a 1  +--------------+
+  | Action |---------->| ActionTarget |
+  +--------+           +--------------+
+
+  +--------------+  has-a 1  +-------------+
+  | ModelRequest |---------->| PrivacyZone |
+  +--------------+           +-------------+
+
+  +-------------+  has-a 1  +----------------+
+  | ModelRequest|---------->| ProviderRecord |
+  +-------------+           +----------------+

@@ -1,0 +1,77 @@
+module model.model-gateway
+
+use domain.core-types as core
+use model.capability-registry as registry
+use model.provider-adapter-spi as spi
+use storage.consent-store as consent
+use core.event-bus as bus
+
+feature Complete
+  input: core.ModelRequest
+  output: core.ModelResponse
+
+  architecture gateway
+    +-------------+      +---------------+      +--------------------+
+    | Agent Loop  |----->| Model Gateway |----->| Chosen provider    |
+    | one contract|      | normalize,    |      | adapter (SPI)      |
+    +-------------+      | route, guard  |      +--------------------+
+                         +------+--------+
+                                |
+                   privacy guard + consent check
+                                v
+                         +--------------+
+                         | Capability   |
+                         | Registry     |
+                         +--------------+
+
+  MUST accept exactly the normalized core.ModelRequest and return exactly the
+  normalized core.ModelResponse, hiding provider differences from callers.
+  MUST check the required capabilities against model.capability-registry and
+  refuse with Error CapabilityUnsupported when no eligible provider matches,
+  instead of silently degrading the request.
+  MUST enforce the request's privacy zone. Mode LocalOnly selects a local
+  runtime adapter only. Mode CloudOptIn selects only providers covered by a
+  per-task consent.
+  MUST NOT switch from a local provider to a cloud provider without an
+  existing per-task consent. On provider failure it pauses the run and asks.
+  MUST probe providers with synthetic data at registration and after failures.
+  MUST NOT include user data in probe requests.
+  MUST NOT dispatch to a provider whose probe is stale, missing, or failed.
+  The gateway re-probes first and fails closed when the probe cannot run.
+  MUST record usage events (tokens, latency, cost, auth mode) for every call,
+  including failures.
+  MUST NOT log or emit secrets or credential material.
+  MUST read per-task consents from storage.consent-store at dispatch time and
+  MUST NOT cache consent across tasks.
+  MUST obtain probe results through the matched adapter's probe operation when
+  model.capability-registry reports the cached probe stale, missing, or
+  failed, then re-match. The gateway MUST fail closed when the re-probe fails.
+  MUST NOT pause or resume runs. Pausing and resuming belong to
+  core.run-control and core.session-orchestrator; the gateway reports errors
+  and events.
+  SHOULD apply the task's cost ceiling before dispatch and refuse with
+  BudgetExceeded when the estimate exceeds it.
+
+  decision route
+    if privacy mode is LocalOnly -> choose an eligible local adapter; none
+    exists -> return NoEligibleProvider (never a cloud fallback)
+    if a required capability is missing from the matched provider -> return
+    CapabilityUnsupported
+    if the provider fails or its quota is hit -> return ProviderUnavailable or
+    RateLimited. Continuation with a cloud provider requires per-task consent
+    from storage.consent-store; the gateway emits ConsentRequested when none
+    exists
+    else -> dispatch through the chosen adapter
+
+  Expected failures: CapabilityUnsupported, NoEligibleProvider,
+  ProviderUnavailable, AuthRejected, RateLimited, BudgetExceeded,
+  ConsentRequired.
+
+  example local-only
+    zone LocalOnly and Ollama is eligible => the response is served by the
+    local adapter and no network egress occurs
+
+  example consent-gated-fallback
+    the local provider fails, zone is CloudOptIn, and consent for OpenAI was
+    granted for this task => dispatch to the OpenAI adapter. Without that
+    consent => the run pauses and asks

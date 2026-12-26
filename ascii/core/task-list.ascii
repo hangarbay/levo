@@ -1,0 +1,64 @@
+module core.task-list
+
+use domain.core-types as core
+use core.event-bus as bus
+use storage.local-store as store
+
+feature TaskQueue
+  input: core.TaskId
+  output: core.TaskState
+
+  architecture task-queue
+    +---------------------+
+    | Task Queue          |
+    | one Active task;    |
+    | ordered queue       |
+    +----------+----------+
+               |
+               v
+    +---------------------+     +---------------------+
+    | Surfaces show       |     | Local store         |
+    | active/queued/done  |     | task records        |
+    +---------------------+     +---------------------+
+
+  state tasks: Map<core.TaskId, core.TaskState>
+  state queue: [core.TaskId]
+  # owned here; mutated only by this feature's operations
+
+  operation enqueue(task_id: core.TaskId, goal: Text) -> core.TaskState
+    MUST create the task in state Queued and append it to the queue in the
+    order the user chose.
+    MUST NOT reorder the queue on its own.
+
+  operation activate(task_id: core.TaskId) -> core.TaskState
+    MUST start the task through core.session-orchestrator only when no other
+    task is Active.
+    MUST reject activation while another task is Active with Error
+    TaskAlreadyActive, except that a Queued task MAY become Active when the
+    previously Active task reached Done, Failed, or Cancelled.
+
+  operation complete(task_id: core.TaskId, outcome: core.StepOutcome) -> core.TaskState
+    MUST mark Done only when the goal is met or the user ends the task; mark
+    Failed on an unrecoverable error; mark Cancelled on user cancellation.
+
+  operation reorder(queue: [core.TaskId]) -> None
+    MUST apply only explicit user reordering.
+
+  MUST show Active, Queued, and Done tasks in every surface, with Failed and
+  Cancelled visible in history.
+  MUST NOT auto-advance to the next queued task; the user activates the next
+  task (default; an opt-in auto-advance MAY exist later as an explicit
+  setting).
+  MUST follow the task's retention policy for a Done task's logs and
+  artifacts.
+  MUST NOT run two tasks' agent loops concurrently on one device by default.
+
+  Expected failures: TaskAlreadyActive, UnknownTask.
+
+  example queue-and-activate
+    enqueue "reconcile expenses" then "file receipts" => the first is Active,
+    the second Queued; after the first is Done the user activates the second
+
+  example no-auto-advance
+    the Active task is Done with a second task Queued => the second stays
+    Queued until the user activates it

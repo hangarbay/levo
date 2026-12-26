@@ -1,0 +1,62 @@
+module core.interruption
+
+use domain.core-types as core
+use core.event-bus as bus
+use core.policy-and-approval as policy
+use core.run-control as control
+use platform.os-drivers as os
+
+feature UserInterruption
+  input: { run_id: core.RunId, event: core.InterruptionKind }
+  output: core.RunState
+
+  architecture interruption
+    +---------------------+
+    | User interruption   |
+    | Esc, stop, takeover,|
+    | held input, release |
+    +----------+----------+
+               |
+               v
+    +---------------------+     +---------------------+
+    | Pause + invalidate  |     | OS drivers suppress |
+    | tokens (fail closed)|---->| injection while held|
+    +---------------------+     +---------------------+
+
+  MUST treat Esc, StopCommand, Takeover, and InputHeld as immediate pause
+  triggers: no new action may begin after the trigger.
+  MUST invalidate every unconsumed token of the run on Takeover or InputHeld
+  through core.policy-and-approval.invalidate_all.
+  MUST suppress OS injection while the user is actively holding the input
+  devices (pointer buttons or keyboard activity) and MUST re-check held state
+  immediately before every injection.
+  MUST record the outcome of any in-flight action that completes after the
+  trigger; the action MAY finish but nothing new starts.
+  MUST NOT resume on InputReleased by default. The run stays paused awaiting
+  an explicit user decision. If the user enabled resume-on-release for the
+  task, the agent MAY continue from the last verified checkpoint after a
+  fresh observation; sensitive actions still review normally.
+  MUST emit HandoffStarted for Takeover and InputHeld.
+  SHOULD keep the interrupt latency indistinguishable from a normal input
+  event; interruption MUST NOT wait for a model round trip.
+
+  decision on-interruption
+    if the event is Esc, StopCommand, or Takeover -> pause (AwaitingReview)
+    and invalidate all tokens
+    if the event is InputHeld -> suppress injection, pause, invalidate all
+    tokens
+    if the event is InputReleased and resume-on-release is enabled -> verify
+    the checkpoint and re-observe, then Running
+    if the event is InputReleased otherwise -> stay paused awaiting the user
+    else -> ignore the event and keep the current state
+
+  Expected failures: UnknownRun.
+
+  example takeover-mid-run
+    the user grabs the mouse while the agent is mid-step => InputHeld pauses
+    the run, every unconsumed token is invalidated, and injection is
+    suppressed while held
+
+  example release-default-pauses
+    the user releases the mouse with resume-on-release off => the run stays
+    paused and asks; it does not continue silently

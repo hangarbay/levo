@@ -1,0 +1,38 @@
+module core.memory-and-artifacts
+
+use domain.core-types as core
+use storage.local-store as store
+
+feature StepMemory
+  input: { run_id: core.RunId, key: Text, value: ?Text }
+  output: ?Text
+
+  architecture memory
+    +-------------+        +----------------------+        +---------------+
+    | Agent Loop  |------->| Memory & Artifacts   |------->| Local Store   |
+    | read/write  | ref    | transient run cache  | persist| artifacts     |
+    +-------------+        +----------------------+        +---------------+
+
+  MUST scope every entry by run_id. A run MUST NOT read another run's memory.
+  MUST be transient only: entries live for the duration of the run and are
+  released when the run ends or its retention removes them.
+  MUST NOT write to or read from storage.persistent-memory. Promotion of a
+  transient value into persistent memory happens only through an explicit,
+  audited write there; it is never automatic.
+  MUST store large artifacts through storage.local-store and keep only
+  references in memory.
+  MUST NOT store secrets, credential material, or keychain content in memory
+  or artifacts.
+  SHOULD treat stored values as untrusted data derived from observations.
+
+  example roundtrip
+    put(run 7, "invoice_total", "$4,820.00") then get(run 7,
+    "invoice_total") => "$4,820.00"
+
+  example cross-run-isolation
+    get(run 8, "invoice_total") after only run 7 wrote it => None
+
+  example no-silent-promotion
+    a run finishes with transient notes => nothing is copied into
+    storage.persistent-memory; persisting a note requires an explicit,
+    approved write

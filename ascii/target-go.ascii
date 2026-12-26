@@ -1,0 +1,51 @@
+module target-go
+
+# Target profile for the Levo implementation (ascii spec, target profiles).
+# language: Go
+# version: 1.24 or later
+# layout: one Go module; packages mirror the ascii/ module tree
+# (domain, core, model, platform, storage, surfaces)
+
+feature GoTargetProfile
+  input: None
+  output: None
+
+  architecture go-target
+    +------------------------------------------+
+    | Go implementation of the Levo contracts  |
+    | one Go module; packages mirror the       |
+    | ascii/ module tree                       |
+    +------------------------------------------+
+                         |
+                         v
+    +-------------------------------------------------------+
+    | ascii/ remains authoritative; Go code never overrides |
+    | the contracts                                         |
+    +-------------------------------------------------------+
+
+  MUST NOT alter the behavior specified in the other modules; this profile
+  selects implementation constraints only.
+  MUST implement core.event-bus as ordered per-subscriber delivery with
+  bounded buffering of 1024 events per subscriber, and BackPressure as an
+  error value, never a panic.
+  MUST generate approval token handles with crypto/rand at 128 bits of
+  entropy or more, encoded opaquely.
+  MUST record timestamps as time.Now().UTC().Unix() seconds, matching the
+  core-types convention.
+  MUST persist through a cgo-free SQLite driver.
+  MUST reach platform keychains (macOS keychain, Windows DPAPI, Linux
+  libsecret) only behind the storage.secret-vault contract.
+  MUST map contract errors to sentinel error values that preserve the
+  contract names: TargetDrift, TokenExpired, TokenAlreadyConsumed,
+  BackPressure, and the rest of the shared taxonomy.
+  MUST map unbounded Integer contracts to int64 where values fit, and report
+  overflow as an error instead of wrapping.
+  SHOULD avoid cgo except where a platform capability requires it.
+  SHOULD keep every Go package importable without side effects at init time.
+
+  relationships none: the profile constrains implementation; it declares no
+  domain relationships.
+
+  example profile-binding
+    implementing core.event-bus in Go with a per-subscriber channel buffer of
+    1024 and a BackPressure error => satisfies core.event-bus and this profile

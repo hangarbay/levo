@@ -1,0 +1,70 @@
+module storage.local-store
+
+use domain.core-types as core
+
+feature PersistRun
+  input: core.Checkpoint
+  output: None
+
+  architecture local-store
+    +---------------------+
+    | Local Store         |
+    | durable checkpoints |
+    +----------+----------+
+               |
+               v
+    +---------------------+     +---------------------+
+    | SQLite database and |     | Run recovery reads  |
+    | artifact files      |<----| the last checkpoint |
+    +---------------------+     +---------------------+
+
+  operation save_checkpoint(checkpoint: core.Checkpoint) -> None
+    MUST write checkpoints durably before the next action begins (crash
+    consistent).
+    MUST NOT store secrets or credential material.
+    MUST reject writes for a run whose state forbids them with Error RunClosed.
+
+  operation save_token_state(token: core.ApprovalToken) -> None
+    MUST persist approval token state transitions (Pending, Consumed,
+    Invalidated, Expired) durably.
+    MUST make the Consumed transition durable before the caller reports
+    success to the executor, so a crash cannot allow a second execution.
+
+  operation load_last_checkpoint(run_id: core.RunId) -> ?core.Checkpoint
+    MUST return the most recent durable checkpoint for the run, or None.
+
+  operation load_token_state(handle: core.TokenHandle) -> ?core.ApprovalToken
+    MUST return the stored token state for the handle, or None.
+
+  MUST scope stored artifacts to their run and reference them by content
+  digest.
+
+  example consume-then-crash
+    the Consumed transition is persisted, then the process crashes before
+    dispatch => the stored token state shows Consumed and the checkpoint shows
+    the step paused; no retry happens without the user
+
+feature SweepRetention
+  input: { task_id: core.TaskId, policy: core.RetentionPolicy }
+  output: Integer
+  # returns the number of artifacts removed
+
+  architecture sweep
+    +---------------------+
+    | Retention sweep     |
+    +----------+----------+
+               |
+               v
+    +---------------------+     +---------------------+
+    | Task artifacts and  |---->| Removed artifacts   |
+    | logs                |     | count returned      |
+    +---------------------+     +---------------------+
+
+  MUST apply retention precedence: delete_at_task_end true removes the task's
+  logs and screenshots when the task ends, overriding ttl_seconds.
+  MUST delete artifacts whose age exceeds ttl_seconds otherwise.
+  MUST return the number of artifacts removed.
+
+  example delete-at-task-end
+    policy delete_at_task_end true, task ends => the task's log entries and
+    screenshots are removed even if their ttl had not elapsed

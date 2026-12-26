@@ -1,0 +1,55 @@
+module core.voice-channel
+
+use domain.core-types as core
+use core.session-orchestrator as orch
+
+feature VoiceAndTypedInput
+  input: { text: Text, source: core.UtteranceSource, final: Boolean, run_id: ?core.RunId }
+  output: None
+
+  architecture voice-channel
+    +---------------------+
+    | Voice and typed     |
+    | input channel       |
+    +----------+----------+
+               |
+               v
+    +---------------------+     +----------------------+
+    | Held draft (live    |---->| Session Orchestrator |
+    | interim) or final   | cmd | Start / Steer /      |
+    | utterance           |     | Review               |
+    +---------------------+     +----------------------+
+
+  MUST treat transcribed speech as user input from the trusted user channel,
+  equal in standing to typed input.
+  MUST keep live (interim) transcription as a held draft the user can revise;
+  only a finalized utterance becomes a command or steer note.
+  MUST route finalized utterances through core.session-orchestrator as Start,
+  Steer, or Review commands. Voice MUST NOT bypass policy or review.
+  MUST treat a finalized mid-run correction as a Steer command, which
+  invalidates every unconsumed token of the run.
+  MUST offer push-to-talk and live modes. Live mode MUST show a listening
+  indicator and a mute control.
+  MUST stop listening immediately on Esc, Stop, or Take over.
+  MUST route cloud transcription through the consent gate: sending audio or
+  transcripts to a cloud provider requires per-task consent with scope
+  Transcription. Local transcription needs none.
+  MUST NOT infer approvals or preauthorizations from voice; only explicit
+  review decisions grant them.
+  SHOULD keep interim drafts editable by keyboard while listening.
+
+  decision utterance-disposition
+    if the utterance is not finalized -> hold as an editable draft
+    if a run is active and the utterance is not a task start -> deliver as
+    Steer (pause and token invalidation apply)
+    else -> deliver as Start with the spoken goal and zone from settings
+
+  Expected failures: TranscriptionUnavailable, MicPermissionMissing.
+
+  example mid-run-correction
+    during a run the user says "stop, use the other folder" and it finalizes =>
+    the run pauses, tokens are invalidated, and the steer note updates intent
+
+  example live-draft-revision
+    live mode shows "find the Q3 invo" as an interim draft => the user keeps
+    talking and revises; no command is issued until finalization

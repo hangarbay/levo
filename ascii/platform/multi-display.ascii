@@ -1,0 +1,53 @@
+module platform.multi-display
+
+use domain.core-types as core
+
+feature MultiDisplay
+  input: { display_id: ?Text }
+  output: core.Observation
+
+  architecture multi-display
+    +---------------------+
+    | Multi-display       |
+    | enumerate, observe, |
+    | resolve targets     |
+    +----------+----------+
+               |
+               v
+    +---------------------+     +---------------------+
+    | Display 1..N        |     | Observation digests |
+    | stable ids, bounds  |---->| per display         |
+    +---------------------+     +---------------------+
+
+  operation list_displays() -> [core.DisplayInfo]
+    MUST enumerate every display with a stable display_id, its bounds, and
+    which display is active.
+    MUST return the same display_id for the same physical display across
+    calls within a session.
+
+  operation observe(display_id: ?Text) -> core.Observation
+    MUST observe the requested display, or the active display when None.
+    MUST compute screen_digest over the captured display's bytes and include
+    display_id in the observation context.
+    MUST report a display that cannot be captured with Error CaptureUnavailable.
+
+  operation resolve(target: core.ActionTarget) -> core.DisplayInfo
+    MUST resolve an action target on the display it names; a target without
+    display_id resolves on the active display.
+    MUST raise Error DisplayUnavailable when the named display is not present
+    or not capturable.
+    MUST NOT move the pointer across displays except as part of an approved
+    action.
+
+  MUST NOT capture a display the OS permission does not cover; PermissionMissing
+  applies per platform, not per display.
+  MUST treat every display's content as untrusted data.
+
+  example two-displays
+    displays "A" (active) and "B"; the approved action targets an element on
+    display B => resolve returns B and the action executes there without
+    touching A
+
+  example display-unavailable
+    the approved action names a disconnected display => DisplayUnavailable and
+    the run pauses

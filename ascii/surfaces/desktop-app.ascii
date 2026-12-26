@@ -1,0 +1,55 @@
+module surfaces.desktop-app
+
+use domain.core-types as core
+use core.session-orchestrator as orch
+use core.event-bus as bus
+
+feature DesktopControl
+  input: core.RunCommand
+  output: None
+  # output is rendered UI; the observable contract is the commands sent and
+  # the events rendered
+
+  architecture desktop-app
+    +--------------------+     +----------------------+     +----------------+
+    | Review card, live  |---->| Session Orchestrator |---->| Event bus      |
+    | screen, timeline,  | cmd | typed IPC only       |     | render events  |
+    | budget, states     |     +----------------------+     +----------------+
+    +--------------------+
+
+  MUST render the review card with the complete proposed content: every
+  recipient, the subject, every attachment, and the full body. Material
+  details MUST NOT be truncated or elided.
+  MUST render the run state consistently with core.run-control: while a review
+  is pending the badge shows a paused/review state, never Running.
+  MUST show the time remaining for a pending review and offer Renew. A timeout
+  renders as paused and never as approved. Renew MUST re-observe, re-present
+  the current exact content for fresh approval, and never extend or reuse the
+  previous token.
+  MUST render stale, denied, and paused review states.
+  MUST show a run-budget line naming steps, time, and cost.
+  MUST provide keyboard access in the order: header, recipients, subject,
+  attachments, body, buttons, with Enter approving and Esc denying. The
+  announced screen-reader order MUST match.
+  MUST show Active, Queued, and Done tasks and let the user activate a queued
+  task.
+  MUST expose the persistent memory store for inspection, editing, deletion,
+  and export, with each entry's scope and origin task visible.
+  MUST expose consent ledger entries with per-task revoke.
+  MUST route every command through core.session-orchestrator typed IPC, and
+  surfaces MUST NOT call providers, the executor, or adapters directly.
+  MUST send review decisions (Approve, Deny, Renew) as kind Review commands
+  carrying a core.ReviewDecision; the surface never touches token state.
+  MUST offer Stop and Take-over controls that invalidate unconsumed tokens
+  through the orchestrator.
+  MUST show consent requests for leaving the device per task, naming what
+  would leave and to which provider.
+
+  example review-card
+    a pending Send action with two recipients, one attachment, and a three-line
+    body => the card shows all of them completely and the badge reads
+    "Paused - review"
+
+  example timeout-rendering
+    the review timer reaches zero => the card renders the paused state and the
+    timeline shows ApprovalExpired; no state shows approved

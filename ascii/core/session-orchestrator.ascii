@@ -1,0 +1,84 @@
+module core.session-orchestrator
+
+use domain.core-types as core
+use core.event-bus as bus
+use core.run-control as control
+use storage.local-store as store
+use storage.consent-store as consent
+
+feature RunLifecycle
+  input: core.RunCommand
+  output: core.RunId
+
+  architecture run-lifecycle
+    +------------------+      +----------------------+      +-----------------+
+    | Surface caller   |      | Session Orchestrator |      |   Agent Loop    |
+    | start / steer /  |----->| owns run state,      |----->| executes steps  |
+    | review/stop/cxl  | cmd  | checkpoints, events  |      +-----------------+
+    +------------------+      +----------+-----------+
+                                         |
+                              checkpoint before the
+                              first model call
+                                         v
+                              +---------------------+
+                              |     Local Store     |
+                              | runs, steps, tokens |
+                              +---------------------+
+
+  state runs: Map<core.RunId, core.RunState>
+  # owned here; mutated only by this feature's operations
+
+  operation start(command: core.RunCommand) -> core.RunId
+    MUST accept only kind Start and reject the others with Error InvalidCommand.
+    MUST create a unique RunId and put the run in state Running.
+    MUST verify per-task consent through storage.consent-store before any
+    cloud-bound work.
+    MUST persist the initial checkpoint through storage.local-store before the
+    first model call.
+    MUST emit TaskStarted on core.event-bus.
+    MUST NOT start a task whose privacy mode is CloudOptIn without a per-task
+    core.Consent covering the provider; consent is never inferred from an
+    earlier task.
+
+  operation steer(command: core.RunCommand) -> None
+    MUST accept a note only for a Running run and deliver it to the active
+    agent loop as new user input.
+    MUST treat a steer command as new user input that invalidates every
+    unconsumed approval token of the run.
+
+  operation review(command: core.RunCommand) -> None
+    MUST accept kind Review carrying a core.ReviewDecision for a run in
+    AwaitingReview and deliver it to the active agent loop, which applies the
+    core.policy-and-approval consume or renew semantics.
+
+  operation cancel(command: core.RunCommand) -> None
+    MUST stop dispatching new actions immediately. The in-flight OS action MAY
+    complete and its outcome is recorded before the run ends.
+    MUST invalidate every unconsumed approval token of the run.
+
+  operation resume(command: core.RunCommand) -> None
+    MUST delegate the transition to core.run-control. Recovery verifies the
+    last checkpoint and re-observes the target before any new action.
+
+  MUST reject Start commands missing goal or privacy_zone with InvalidCommand.
+  MUST NOT invent a privacy zone or budget; absent fields are InvalidCommand.
+  MUST NOT offer a standing cloud rule; consent is per task.
+  MUST pause the run with reason BackPressure when core.event-bus reports
+  BackPressure, and MUST NOT dispatch further actions until the run is
+  explicitly resumed and the audit subscriber has drained.
+  Expected failures: InvalidCommand, StoreUnavailable (from
+  storage.local-store), BackPressure (from core.event-bus).
+
+  example start-local-run
+    command kind Start, goal "reconcile Q3 expenses", zone LocalOnly,
+    budget defaults => a RunId is returned, the run is persisted as Running
+    before any model call, and TaskStarted is emitted
+
+  example missing-zone
+    command kind Start without privacy_zone => InvalidCommand and no run is
+    created
+
+  example review-routing
+    command kind Review with decision Approve while the run is AwaitingReview
+    => the decision reaches the agent loop and the policy consume or renew
+    semantics decide the outcome

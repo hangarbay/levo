@@ -1,0 +1,90 @@
+module storage.persistent-memory
+
+use domain.core-types as core
+use core.event-bus as bus
+use storage.local-store as store
+use storage.audit-log as audit
+
+feature PersistentMemory
+  input: core.MemoryEntry
+  output: ?Text
+
+  architecture persistent-memory
+    +----------------------+
+    | Persistent Memory    |
+    | user-controlled,     |
+    | scoped Task / User   |
+    +----------+-----------+
+               |
+               v
+    +---------------------+     +---------------------+
+    | Local store entries |     | Audit log records   |
+    | deleted on request  |<----| every read/write    |
+    +---------------------+     +---------------------+
+
+  state entries: Map<Text, core.MemoryEntry>
+  # owned here; keyed by scope, task, and key. Run-scoped transient state in
+  # core.memory-and-artifacts never appears here.
+
+  operation read(task_id: core.TaskId, scope: core.MemoryScope, key: Text) -> ?Text
+    MUST return Task-scope entries only when the entry's task_id equals the
+    requesting task.
+    MUST return User-scope entries to any task of this user.
+    MUST audit every read, including the key and scope but not the value.
+    MUST NOT return run-scoped transient state; that never persists.
+
+  operation write(entry: core.MemoryEntry) -> None
+    MUST reject a Task-scope write whose task_id does not match the current
+    run's task with Error ScopeMismatch.
+    MUST require an explicit user approval for every User-scope write, unless
+    the user enabled a standing "memory write" permission for the task; the
+    approval shows the exact key and value.
+    MUST allow agent-initiated Task-scope writes and audit them.
+    MUST reject values that contain secrets or credential material with Error
+    SecretRejected.
+    MUST audit every write with the key, scope, and a value digest.
+
+  operation list(task_id: core.TaskId, scope: core.MemoryScope) -> [core.MemoryEntry]
+    MUST list only entries visible under the read rules.
+
+  operation delete(task_id: core.TaskId, scope: core.MemoryScope, key: Text) -> None
+    MUST delete immediately and permanently; there is no soft delete.
+    MUST be available to the user for both scopes; agent-initiated deletes are
+    limited to Task scope for the current task.
+
+  MUST delete Task-scope entries when the task ends, honoring the task's
+  retention policy. delete_at_task_end wins over ttl_seconds.
+  MUST keep User-scope entries until the user deletes them.
+  MUST support export of all entries visible to the caller as a portable
+  bundle.
+  MUST NOT expose one run's private transient state to another run or task;
+  promotion into this store happens only through an explicit, audited write.
+  MUST NOT store secrets or credential material.
+  SHOULD show every entry's scope, origin task, and last update in the user
+  interface.
+
+  decision visibility
+    if scope is Task and the entry's task_id is not the requesting task ->
+    return None (isolated)
+    if scope is Task and the task matches -> return the entry
+    if scope is User -> return the entry
+    else -> return None
+
+  Expected failures: ScopeMismatch, SecretRejected, NotFound.
+
+  example continuity-within-task
+    run 1 of task 7 writes Task-scope "invoice_total is 4820"; run 2 of task 7
+    reads it => the value is returned
+
+  example isolation-across-tasks
+    task 8 reads the Task-scope key written by task 7 => None; only User-scope
+    entries cross tasks
+
+  example user-preference-continuity
+    any task reads User-scope "spreadsheet_style = EUR" => returned until the
+    user deletes it
+
+  example user-write-needs-approval
+    the agent asks to remember "uses Numbers not Excel" in User scope without
+    a standing permission => the write waits for the user's explicit approval
+    showing the exact key and value
