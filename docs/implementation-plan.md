@@ -2,7 +2,7 @@
 
 Source of truth: `ascii/` (validated contracts). Supporting docs: `docs/parity-matrix.md`,
 `docs/test-matrix.md` (320 requirement rows), `docs/levo-system-design.excalidraw`.
-Target profile: `ascii/target-go.ascii` (Go 1.24+, one module, cgo-free SQLite, keychain
+Target profile: `ascii/target-go.ascii` (Go 1.26+, one module, cgo-free SQLite, keychain
 behind `storage.secret-vault`).
 
 Every phase ends with a runnable demo and tests that cite the ascii module and test-matrix

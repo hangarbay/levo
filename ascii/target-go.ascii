@@ -2,7 +2,7 @@ module target-go
 
 # Target profile for the Levo implementation (ascii spec, target profiles).
 # language: Go
-# version: 1.24 or later
+# version: 1.26 or later (modernc.org/sqlite v1.60.1 requires Go 1.26)
 # layout: one Go module; packages mirror the ascii/ module tree
 # (domain, core, model, platform, storage, surfaces)
 
