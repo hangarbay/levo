@@ -1,18 +1,20 @@
 use rand::RngCore;
 use serde::Serialize;
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{Manager, RunEvent, State};
-use tauri_plugin_shell::process::{CommandChild, CommandEvent};
-use tauri_plugin_shell::ShellExt;
+
+// The Go API is compiled by build.rs and embedded here, so the desktop app is
+// one self-contained executable (plus its local SQLite database).
+const SIDECAR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/levo-sidecar"));
 
 struct RuntimeState {
     connection: Mutex<Option<Connection>>,
-    child: Mutex<Option<CommandChild>>,
+    child: Mutex<Option<Child>>,
     startup_error: Mutex<Option<String>>,
 }
 
@@ -58,10 +60,9 @@ fn stop_child(state: &RuntimeState) -> Result<(), String> {
         .lock()
         .map_err(|_| "desktop process state is unavailable".to_string())?
         .take();
-    if let Some(child) = child {
-        child
-            .kill()
-            .map_err(|error| format!("failed to stop Levo API: {error}"))?;
+    if let Some(mut child) = child {
+        let _ = child.kill();
+        let _ = child.wait();
     }
     if let Ok(mut connection) = state.connection.lock() {
         *connection = None;
@@ -69,11 +70,25 @@ fn stop_child(state: &RuntimeState) -> Result<(), String> {
     Ok(())
 }
 
-fn start_sidecar(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let handle = app.handle();
+fn install_sidecar(dir: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let name = if cfg!(windows) { "levo.exe" } else { "levo" };
+    let path = dir.join(name);
+    std::fs::write(&path, SIDECAR)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&path)?.permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms)?;
+    }
+    Ok(path)
+}
+
+fn start_sidecar<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> Result<(), Box<dyn std::error::Error>> {
     let data_dir: PathBuf = handle.path().app_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
     let db_path = data_dir.join("levo.db");
+    let sidecar_path = install_sidecar(&data_dir)?;
 
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let port = listener.local_addr()?.port();
@@ -83,19 +98,29 @@ fn start_sidecar(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     rand::thread_rng().fill_bytes(&mut token_bytes);
     let token = hex_encode(&token_bytes);
     let address = format!("127.0.0.1:{port}");
-    let (mut events, child) = handle
-        .shell()
-        .sidecar("levo")?
+
+    let db_arg = db_path.to_string_lossy().into_owned();
+    let mut command = Command::new(&sidecar_path);
+    command
         .args([
-            "serve".to_string(),
-            "--addr".to_string(),
-            address.clone(),
-            "--db".to_string(),
-            db_path.to_string_lossy().into_owned(),
-            "--token".to_string(),
-            token.clone(),
+            "serve",
+            "--addr",
+            address.as_str(),
+            "--db",
+            db_arg.as_str(),
+            "--token",
+            token.as_str(),
         ])
-        .spawn()?;
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let child = command.spawn()?;
 
     let state = handle.state::<RuntimeState>();
     *state
@@ -103,32 +128,26 @@ fn start_sidecar(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .lock()
         .map_err(|_| "desktop process state is unavailable")? = Some(child);
 
-    let exited = Arc::new(AtomicBool::new(false));
-    let exited_watcher = Arc::clone(&exited);
-    tauri::async_runtime::spawn(async move {
-        while let Some(event) = events.recv().await {
-            match event {
-                CommandEvent::Terminated(payload) => {
-                    eprintln!("Levo API exited unexpectedly: {:?}", payload.code);
-                    exited_watcher.store(true, Ordering::SeqCst);
-                    break;
-                }
-                CommandEvent::Error(error) => {
-                    eprintln!("Levo API process error: {error}");
-                    exited_watcher.store(true, Ordering::SeqCst);
-                    break;
-                }
-                _ => {}
-            }
-        }
-    });
-
     let socket: SocketAddr = address.parse()?;
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        if exited.load(Ordering::SeqCst) {
-            let _ = stop_child(&state);
-            return Err("Levo API exited during startup".into());
+        {
+            let mut child = state
+                .child
+                .lock()
+                .map_err(|_| "desktop process state is unavailable")?;
+            let exited = match child.as_mut() {
+                Some(process) => match process.try_wait() {
+                    Ok(Some(status)) => Some(format!("Levo API exited during startup ({status})")),
+                    Ok(None) => None,
+                    Err(error) => Some(format!("Levo API startup failed: {error}")),
+                },
+                None => Some("Levo API is not running".to_string()),
+            };
+            if let Some(message) = exited {
+                *child = None;
+                return Err(message.into());
+            }
         }
         if TcpStream::connect_timeout(&socket, Duration::from_millis(150)).is_ok() {
             *state
@@ -161,7 +180,6 @@ fn hex_encode(bytes: &[u8]) -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_shell::init())
         .manage(RuntimeState {
             connection: Mutex::new(None),
             child: Mutex::new(None),
@@ -169,7 +187,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![levo_connection, levo_stop])
         .setup(|app| {
-            if let Err(error) = start_sidecar(app) {
+            if let Err(error) = start_sidecar(app.handle()) {
                 eprintln!("Levo API startup failed: {error}");
                 if let Ok(mut startup_error) = app.state::<RuntimeState>().startup_error.lock() {
                     *startup_error = Some(format!("Levo API startup failed: {error}"));
