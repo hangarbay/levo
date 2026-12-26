@@ -176,15 +176,35 @@ export default function App() {
   // ---- run controls (start / step / steer) -------------------------------
 
   const [goal, setGoal] = useState("");
+  const [runZone, setRunZone] = useState<"local" | "cloud">("local");
   const [steerNote, setSteerNote] = useState("");
   const [runBusy, setRunBusy] = useState<string | null>(null);
+  const pendingCloudTaskRef = useRef<{ goal: string; taskId: string } | null>(null);
 
   const startRun = async (event: FormEvent) => {
     event.preventDefault();
     if (!client || !goal.trim() || runBusy) return;
     setRunBusy("start");
+    let taskID: string | undefined;
+    if (runZone === "cloud") {
+      // Per-task consent: reuse the pending task id until this cloud run
+      // starts, so granting consent and clicking Start again targets the same
+      // task. Nothing is sent until the user grants consent.
+      const goalText = goal.trim();
+      if (pendingCloudTaskRef.current?.goal === goalText) {
+        taskID = pendingCloudTaskRef.current.taskId;
+      } else {
+        taskID = window.crypto?.randomUUID?.() ?? `cloud-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+        pendingCloudTaskRef.current = { goal: goalText, taskId: taskID };
+      }
+    }
     try {
-      const res = await client.startRun({ goal: goal.trim() });
+      const res = await client.startRun({
+        goal: goal.trim(),
+        zone: runZone,
+        ...(taskID ? { task_id: taskID } : {}),
+      });
+      pendingCloudTaskRef.current = null;
       dispatch({ type: "runs/started", runId: res.run_id });
       setGoal("");
       await refreshRun(client, res.run_id);
@@ -282,6 +302,20 @@ export default function App() {
               onChange={(e) => setGoal(e.target.value)}
             />
           </label>
+          <label className="field">
+            <span className="sr-only">Privacy zone</span>
+            <select
+              className="input"
+              data-testid="run-zone"
+              value={runZone}
+              onChange={(e) => setRunZone(e.target.value === "cloud" ? "cloud" : "local")}
+            >
+              <option value="local">Local (on-device)</option>
+              <option value="cloud" disabled={!state.model?.consent_required}>
+                Cloud (asks per-task consent)
+              </option>
+            </select>
+          </label>
           <button
             type="submit"
             className="btn primary"
@@ -290,6 +324,12 @@ export default function App() {
           >
             Start run
           </button>
+          {runZone === "cloud" && (
+            <p className="muted small run-zone-note">
+              Cloud run: Levo pauses for per-task consent before any redacted context is sent to{" "}
+              {state.model?.provider_id ?? "the configured provider"}.
+            </p>
+          )}
         </form>
       )}
       {client && activeRun && (

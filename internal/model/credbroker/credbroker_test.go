@@ -74,3 +74,36 @@ func TestBroker_RestoreReplacesOldHandle(t *testing.T) {
 		t.Fatalf("new handle Resolve = %q, %v", got, err)
 	}
 }
+
+func TestBroker_StoreRestorableAndRestore(t *testing.T) {
+	v := vault.NewMemoryVault()
+	b := credbroker.New(v)
+	handle, vaultID, err := b.StoreRestorable("openai", domain.AuthAPIKey, "sk-secret-value")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handle.HandleID == "" || vaultID == "" || strings.Contains(vaultID, "sk-secret") {
+		t.Fatalf("restorable handle/vault id = %+v %q", handle, vaultID)
+	}
+	restored, err := credbroker.New(v).Restore("openai", domain.AuthAPIKey, handle.HandleID, vaultID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.ProviderID != "openai" {
+		t.Fatalf("restored provider = %s", restored.ProviderID)
+	}
+	b2 := credbroker.New(v)
+	restored2, err := b2.Restore("openai", domain.AuthAPIKey, handle.HandleID, vaultID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b2.Resolve(context.Background(), restored2); err != nil || got != "sk-secret-value" {
+		t.Fatalf("restored Resolve = %q, %v", got, err)
+	}
+	if _, err := b2.Restore("openai", domain.AuthAPIKey, handle.HandleID, vaultID); err == nil {
+		t.Fatal("double restore accepted")
+	}
+	if _, err := credbroker.New(v).Restore("openai", domain.AuthAPIKey, "", vaultID); err == nil {
+		t.Fatal("empty handle accepted")
+	}
+}

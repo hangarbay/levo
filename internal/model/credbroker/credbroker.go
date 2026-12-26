@@ -86,6 +86,48 @@ func (b *Broker) Store(provider domain.ProviderId, authMode domain.AuthMode, sec
 // Resolve returns the secret material for a handle. It is the only way for an
 // adapter to obtain a secret, and it verifies that the handle belongs to the
 // recorded provider.
+// StoreRestorable is Store for persisted configurations: it returns the
+// opaque handle id and the vault reference needed to restore the handle after
+// a restart. The vault reference is itself opaque and contains no secret.
+func (b *Broker) StoreRestorable(provider domain.ProviderId, authMode domain.AuthMode, secret string) (domain.CredentialHandle, string, error) {
+	handle, err := b.Store(provider, authMode, secret)
+	if err != nil {
+		return domain.CredentialHandle{}, "", err
+	}
+	if handle.HandleID == "" {
+		return handle, "", nil
+	}
+	b.mu.Lock()
+	r, ok := b.refs[handle.HandleID]
+	b.mu.Unlock()
+	if !ok {
+		return domain.CredentialHandle{}, "", ErrUnknownHandle
+	}
+	return handle, r.vaultID, nil
+}
+
+// Restore reattaches a persisted vault reference to an opaque handle so a
+// later Resolve can load the secret again. It is the only way a persisted
+// configuration regains access to its credential.
+func (b *Broker) Restore(provider domain.ProviderId, authMode domain.AuthMode, handleID, vaultID string) (domain.CredentialHandle, error) {
+	if provider == "" || handleID == "" || vaultID == "" {
+		return domain.CredentialHandle{}, ErrUnknownHandle
+	}
+	if authMode == domain.AuthLocalSocket {
+		return domain.CredentialHandle{}, ErrUnknownHandle
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, r := range b.refs {
+		if r.vaultID == vaultID {
+			return domain.CredentialHandle{}, ErrUnknownHandle
+		}
+	}
+	id := "cred-" + handleID // handleID is opaque; prefix keeps ids unique in the map
+	b.refs[id] = ref{provider: provider, authMode: authMode, vaultID: vaultID}
+	return domain.CredentialHandle{ProviderID: provider, AuthMode: authMode, HandleID: id}, nil
+}
+
 func (b *Broker) Resolve(_ context.Context, handle domain.CredentialHandle) (string, error) {
 	b.mu.Lock()
 	r, ok := b.refs[handle.HandleID]

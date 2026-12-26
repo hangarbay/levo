@@ -15,6 +15,9 @@ import (
 	"time"
 
 	"github.com/hangarbay/levo/internal/app"
+	"github.com/hangarbay/levo/internal/core/eventbus"
+	"github.com/hangarbay/levo/internal/domain"
+	"github.com/hangarbay/levo/internal/storage/vault"
 	"github.com/hangarbay/levo/internal/surfaces/httpapi"
 	"github.com/hangarbay/levo/internal/testkit"
 	"github.com/hangarbay/levo/internal/testkit/fakedriver"
@@ -407,5 +410,86 @@ func TestModelSetupGate(t *testing.T) {
 	if code, status := apiCall(t, "GET", ts2.URL+"/api/model", "test-token", nil); code != 200 ||
 		status["model_id"] != "qwen2.5" || status["base_url"] != model2.URL() {
 		t.Fatalf("model after restart = %d %v", code, status)
+	}
+}
+
+// TestCloudModelConsentGate covers cloud provider configuration through the
+// setup API and the per-task consent gate before a cloud run starts.
+func TestCloudModelConsentGate(t *testing.T) {
+	ctx := context.Background()
+	a, err := app.New(ctx, app.Config{
+		StorePath:  testkit.TempSQLitePath(t),
+		Driver:     fakedriver.New(),
+		ModelURL:   "http://127.0.0.1:1",
+		ProviderID: "ollama",
+		ModelID:    "llama3",
+		Now:        time.Now,
+		Vault:      vault.NewMemoryVault(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Store.Close()
+	srv, err := httpapi.New(a, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	events, err := a.Bus.Subscribe("consent-test", eventbus.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The local-only default refuses a Cloud run with a clear error.
+	if code, res := apiCall(t, "POST", ts.URL+"/api/runs", "test-token",
+		map[string]any{"goal": "cloud task", "zone": "cloud", "task_id": "task-cloud"}); code != http.StatusConflict {
+		t.Fatalf("cloud run with local provider = %d %v, want 409", code, res)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	offline := "https://" + ln.Addr().String()
+	_ = ln.Close()
+	const secret = "sk-cloud-secret-123"
+	code, saved := apiCall(t, "POST", ts.URL+"/api/model", "test-token", map[string]any{
+		"provider_kind": "openai", "provider_id": "openai", "model_id": "gpt-x",
+		"base_url": offline, "api_key": secret,
+	})
+	if code != 200 || saved["consent_required"] != true || saved["has_credential"] != true || saved["reachable"] != false {
+		t.Fatalf("cloud config = %d %v", code, saved)
+	}
+	for _, v := range saved {
+		if s, ok := v.(string); ok && strings.Contains(s, secret) {
+			t.Fatalf("model status leaked the API key: %v", saved)
+		}
+	}
+
+	// Starting a Cloud run without consent is refused and emits a request.
+	code, res := apiCall(t, "POST", ts.URL+"/api/runs", "test-token",
+		map[string]any{"goal": "cloud task", "zone": "cloud", "task_id": "task-cloud"})
+	if code != http.StatusConflict || !strings.Contains(res["error"].(string), "consent required") {
+		t.Fatalf("unconsented cloud start = %d %v", code, res)
+	}
+	select {
+	case evt := <-events:
+		if evt.Type != domain.EventConsentRequested || evt.Payload["task_id"] != "task-cloud" ||
+			evt.Payload["provider_id"] != "openai" || evt.Payload["scopes"] != "RedactedContext" {
+			t.Fatalf("consent event = %+v", evt)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no ConsentRequested event emitted")
+	}
+
+	// Granting consent for that task lets the same Cloud start proceed.
+	if code, res := apiCall(t, "POST", ts.URL+"/api/consents/grant", "test-token",
+		map[string]any{"task_id": "task-cloud", "provider_id": "openai", "scopes": []string{"RedactedContext"}}); code != 200 {
+		t.Fatalf("consent grant = %d %v", code, res)
+	}
+	if code, res := apiCall(t, "POST", ts.URL+"/api/runs", "test-token",
+		map[string]any{"goal": "cloud task", "zone": "cloud", "task_id": "task-cloud"}); code != 200 || res["run_id"] == "" {
+		t.Fatalf("consented cloud start = %d %v", code, res)
 	}
 }

@@ -48,7 +48,7 @@ export function ConnectionBar({
     <form className="connection-bar" data-testid="connection-bar" onSubmit={onSubmit}>
       <div className="connection-fields">
         <label className="field">
-          <span className="field-label">Server URL</span>
+          <span className="field-label">Levo server URL (local API)</span>
           <input
             className="input"
             data-testid="connection-base-url"
@@ -62,7 +62,7 @@ export function ConnectionBar({
           />
         </label>
         <label className="field">
-          <span className="field-label">Token</span>
+          <span className="field-label">Levo API token</span>
           <input
             className="input mono"
             data-testid="connection-token"
@@ -91,6 +91,10 @@ export function ConnectionBar({
           )}
         </div>
       </div>
+      <p className="muted small connection-help">
+        These authenticate this desktop window to the local Levo service only; model provider credentials are set in
+        Model setup below.
+      </p>
       <p
         className={`connection-status status-${status}`}
         role="status"

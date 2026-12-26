@@ -63,11 +63,16 @@ Connect to a running `levo serve` (default `http://127.0.0.1:8787`, token from
 
 After connecting, the shell shows two guided setup panels:
 
-- **Model setup** (`GET/POST /api/model`): enter the loopback OpenAI-compatible
-  endpoint and model id (Ollama, llama.cpp, vLLM, LM Studio), then Test & save.
-  The config is validated as loopback-only and persisted in the local store;
-  no API key or secret is entered there. The connection status is clear:
-  "Local model ready" or "Local model not reachable" with the server error.
+- **Model setup** (`GET/POST /api/model`): provider dropdown in the order
+  OpenAI, Anthropic, Other OpenAI-compatible, then Ollama/local runtime last.
+  Local providers validate a loopback endpoint and need no key; cloud providers
+  require an https endpoint and an API key stored through the credential broker
+  into the OS vault, never returned to the UI or persisted in settings. OpenAI
+  API keys are separate from a ChatGPT subscription (and Anthropic keys from a
+  Claude Pro/Max subscription). Cloud providers show a consent notice and the
+  run form exposes a Cloud privacy zone that asks for per-task consent before
+  any redacted extract leaves the device. Status shows readiness or the server
+  error; the config and credential reference persist across restarts.
 - **Mac permissions** (`GET /api/permissions`, `POST /api/permissions/{name}/request`):
   open the matching System Settings pane for Accessibility, Screen Recording,
   and optional Microphone.

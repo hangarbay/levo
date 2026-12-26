@@ -13,6 +13,7 @@ import (
 
 	"github.com/hangarbay/levo/internal/app"
 	"github.com/hangarbay/levo/internal/core/agentloop"
+	"github.com/hangarbay/levo/internal/core/orchestrator"
 	"github.com/hangarbay/levo/internal/domain"
 )
 
@@ -110,10 +111,21 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	zone := domain.PrivacyZone{Mode: domain.PrivacyLocalOnly}
+	var cloudProvider domain.ProviderId
 	if req.Zone == "cloud" {
+		if !s.app.ActiveModelIsCloud() {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "select a cloud provider in Model setup before starting a Cloud run"})
+			return
+		}
+		if strings.TrimSpace(req.TaskID) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "task_id is required for cloud runs so consent can be granted per task"})
+			return
+		}
 		// Cloud runs need per-task consent granted beforehand; the orchestrator
-		// refuses starts without it.
-		zone = domain.PrivacyZone{Mode: domain.PrivacyCloudOptIn, AllowedProviders: []domain.ProviderId{"openai"}}
+		// refuses starts without it. The configured provider is the only
+		// consent candidate so consent is explicit about the destination.
+		cloudProvider = s.app.ActiveProviderID()
+		zone = domain.PrivacyZone{Mode: domain.PrivacyCloudOptIn, AllowedProviders: []domain.ProviderId{cloudProvider}}
 	}
 	steps := req.MaxSteps
 	if steps <= 0 {
@@ -134,6 +146,21 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.app.Orchestrator.Start(r.Context(), cmd)
 	if err != nil {
+		if req.Zone == "cloud" && errors.Is(err, orchestrator.ErrConsentRequired) {
+			_ = s.app.Bus.Publish(domain.RunEvent{
+				Type: domain.EventConsentRequested,
+				At:   s.app.Now(),
+				Payload: map[string]string{
+					"task_id":     req.TaskID,
+					"provider_id": string(cloudProvider),
+					"scopes":      string(domain.ScopeRedactedContext),
+				},
+			})
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": "consent required: grant consent for task " + req.TaskID + " to " + string(cloudProvider),
+			})
+			return
+		}
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}

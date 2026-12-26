@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import type { LevoApi, ModelStatus } from "../api";
+import type { LevoApi, ModelStatus, ProviderKind } from "../api";
 import type { StoreAction } from "../store";
 
 export interface ModelSetupProps {
@@ -10,22 +10,88 @@ export interface ModelSetupProps {
   dispatch: (action: StoreAction) => void;
 }
 
-const DEFAULT_BASE_URL = "http://127.0.0.1:11434";
-const DEFAULT_MODEL = "llama3";
+interface ProviderPreset {
+  kind: ProviderKind;
+  label: string;
+  providerId: string;
+  baseUrl: string;
+  modelId: string;
+  cloud: boolean;
+}
+
+// Order matters: OpenAI, Anthropic, other providers, then Ollama last.
+export const PROVIDER_PRESETS: ProviderPreset[] = [
+  {
+    kind: "openai",
+    label: "OpenAI (API key)",
+    providerId: "openai",
+    baseUrl: "https://api.openai.com",
+    modelId: "gpt-4o-mini",
+    cloud: true,
+  },
+  {
+    kind: "anthropic",
+    label: "Anthropic (API key)",
+    providerId: "anthropic",
+    baseUrl: "https://api.anthropic.com",
+    modelId: "claude-3-5-sonnet-latest",
+    cloud: true,
+  },
+  {
+    kind: "openai-compatible",
+    label: "Other provider (OpenAI-compatible)",
+    providerId: "openai-compatible",
+    baseUrl: "",
+    modelId: "",
+    cloud: true,
+  },
+  {
+    kind: "local",
+    label: "Ollama / local runtime",
+    providerId: "ollama",
+    baseUrl: "http://127.0.0.1:11434",
+    modelId: "llama3",
+    cloud: false,
+  },
+];
+
+function presetFor(kind: ProviderKind): ProviderPreset {
+  return PROVIDER_PRESETS.find((p) => p.kind === kind) ?? PROVIDER_PRESETS[PROVIDER_PRESETS.length - 1];
+}
 
 export function ModelSetup({ model, error, client, dispatch }: ModelSetupProps) {
-  const [provider, setProvider] = useState("ollama");
-  const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL);
-  const [modelId, setModelId] = useState(DEFAULT_MODEL);
+  const [kind, setKind] = useState<ProviderKind>(model?.provider_kind ?? "local");
+  const [providerId, setProviderId] = useState(model?.provider_id || "ollama");
+  const [baseUrl, setBaseUrl] = useState(model?.base_url || "http://127.0.0.1:11434");
+  const [modelId, setModelId] = useState(model?.model_id || "llama3");
+  const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!model) return;
-    if (model.provider_id) setProvider(model.provider_id);
+    setKind(model.provider_kind);
+    if (model.provider_id) setProviderId(model.provider_id);
     if (model.base_url) setBaseUrl(model.base_url);
     if (model.model_id) setModelId(model.model_id);
-  }, [model?.provider_id, model?.base_url, model?.model_id]);
+  }, [model?.provider_kind, model?.provider_id, model?.base_url, model?.model_id]);
+
+  const preset = presetFor(kind);
+  const cloud = preset.cloud;
+  const sameProvider = model?.provider_kind === kind && model?.provider_id === providerId.trim();
+  const keyStored = Boolean(model?.has_credential && sameProvider);
+  const needsKey = cloud && !keyStored;
+  const canSave = modelId.trim() !== "" && baseUrl.trim() !== "" && (!needsKey || apiKey.trim() !== "") && !busy;
+
+  const chooseKind = (next: ProviderKind) => {
+    setKind(next);
+    const p = presetFor(next);
+    setProviderId(p.providerId);
+    setBaseUrl(p.baseUrl);
+    setModelId(p.modelId);
+    setApiKey("");
+    setLocalError(null);
+  };
 
   const refresh = async () => {
     setBusy(true);
@@ -44,15 +110,18 @@ export function ModelSetup({ model, error, client, dispatch }: ModelSetupProps) 
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!modelId.trim() || !baseUrl.trim() || busy) return;
+    if (!canSave) return;
     setBusy(true);
     setLocalError(null);
     try {
       const next = await client.configureModel({
-        provider_id: provider.trim() || "ollama",
+        provider_kind: kind,
+        provider_id: providerId.trim() || preset.providerId,
         model_id: modelId.trim(),
         base_url: baseUrl.trim(),
+        ...(cloud && apiKey.trim() !== "" ? { api_key: apiKey.trim() } : {}),
       });
+      setApiKey("");
       dispatch({ type: "model/fetched", model: next });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -71,38 +140,51 @@ export function ModelSetup({ model, error, client, dispatch }: ModelSetupProps) 
       <div className="panel-heading">
         <h2 id="model-setup-heading">Model setup</h2>
         <span className={`badge model-status ${reachable ? "model-ready" : "model-down"}`} data-testid="model-status">
-          {reachable ? "Local model ready" : "Local model not reachable"}
+          {reachable ? "Model ready" : cloud ? "Cloud model not ready" : "Local model not reachable"}
         </span>
       </div>
       <p className="muted">
-        Levo runs locally and talks only to a loopback OpenAI-compatible runtime (Ollama, llama.cpp, vLLM, or LM
-        Studio). No API key or secret is entered here; credentials for future cloud providers stay in the OS keychain.
+        Choose the model provider here. The <strong>Server URL and token</strong> in the connection bar above are
+        separate: they authenticate this desktop window to the local Levo service on 127.0.0.1. They are not model
+        provider credentials.
       </p>
-      <ol className="setup-steps">
-        <li>Start a local model runtime on this machine and note its endpoint.</li>
-        <li>Enter the endpoint and model id below, then choose Test &amp; save.</li>
-        <li>Grant macOS permissions below and start a run when both show ready.</li>
-      </ol>
       <form className="model-form" onSubmit={(e) => void save(e)}>
         <label className="field">
-          <span className="field-label">Provider id</span>
-          <input
+          <span className="field-label">Provider</span>
+          <select
             className="input"
-            data-testid="model-provider"
-            value={provider}
-            onChange={(e) => setProvider(e.target.value)}
-            placeholder="ollama"
-            spellCheck={false}
-          />
+            data-testid="model-provider-kind"
+            value={kind}
+            onChange={(e) => chooseKind(e.target.value as ProviderKind)}
+          >
+            {PROVIDER_PRESETS.map((p) => (
+              <option key={p.kind} value={p.kind}>
+                {p.label}
+              </option>
+            ))}
+          </select>
         </label>
+        {(kind === "local" || kind === "openai-compatible") && (
+          <label className="field">
+            <span className="field-label">Provider id</span>
+            <input
+              className="input"
+              data-testid="model-provider"
+              value={providerId}
+              onChange={(e) => setProviderId(e.target.value)}
+              placeholder={preset.providerId}
+              spellCheck={false}
+            />
+          </label>
+        )}
         <label className="field grow">
-          <span className="field-label">Local endpoint (loopback only)</span>
+          <span className="field-label">{cloud ? "Provider API base URL (https)" : "Local endpoint (loopback only)"}</span>
           <input
             className="input mono"
             data-testid="model-base-url"
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder={DEFAULT_BASE_URL}
+            placeholder={cloud ? "https://…" : preset.baseUrl}
             spellCheck={false}
           />
         </label>
@@ -113,17 +195,27 @@ export function ModelSetup({ model, error, client, dispatch }: ModelSetupProps) 
             data-testid="model-id"
             value={modelId}
             onChange={(e) => setModelId(e.target.value)}
-            placeholder={DEFAULT_MODEL}
+            placeholder={preset.modelId || "model-id"}
             spellCheck={false}
           />
         </label>
+        {cloud && (
+          <label className="field grow">
+            <span className="field-label">API key (stored in OS keychain)</span>
+            <input
+              className="input mono"
+              data-testid="model-api-key"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder={keyStored ? "Stored — leave blank to keep" : "Paste provider API key"}
+            />
+          </label>
+        )}
         <div className="connection-buttons">
-          <button
-            className="btn primary"
-            type="submit"
-            data-testid="model-save"
-            disabled={busy || !modelId.trim() || !baseUrl.trim()}
-          >
+          <button className="btn primary" type="submit" data-testid="model-save" disabled={!canSave}>
             {busy ? "Checking…" : "Test & save"}
           </button>
           <button className="btn" type="button" data-testid="model-retest" onClick={() => void refresh()} disabled={busy}>
@@ -131,15 +223,51 @@ export function ModelSetup({ model, error, client, dispatch }: ModelSetupProps) 
           </button>
         </div>
       </form>
+
+      {kind === "openai" && (
+        <p className="setup-note" data-testid="provider-guidance">
+          OpenAI API access is separate from a ChatGPT subscription. ChatGPT Plus/Pro does not include API calls; use
+          an API key from platform.openai.com, and note usage is billed by OpenAI.
+        </p>
+      )}
+      {kind === "anthropic" && (
+        <p className="setup-note" data-testid="provider-guidance">
+          Anthropic API access is separate from a Claude Pro/Max subscription. Use an Anthropic API key from
+          console.anthropic.com; Levo sends it only in the provider’s auth header.
+        </p>
+      )}
+      {kind === "openai-compatible" && (
+        <p className="setup-note" data-testid="provider-guidance">
+          Other OpenAI-compatible providers (for example OpenRouter, Groq, Together) need an https base URL without
+          <code>/v1</code>, a model id, and their API key. Provider id is shown in consent and audit entries.
+        </p>
+      )}
+      {kind === "local" && (
+        <p className="setup-note" data-testid="provider-guidance">
+          Ollama, llama.cpp, vLLM, or LM Studio on this machine. Only loopback endpoints are accepted and no API key
+          is needed; screen context never leaves the device for local runs.
+        </p>
+      )}
+      {cloud && (
+        <p className="setup-note consent-note" data-testid="cloud-consent-note">
+          Cloud provider: nothing leaves this device until you grant per-task consent for a Cloud run. After consent,
+          only the redacted extract is sent; Test &amp; save performs a synthetic health check with no user data.
+        </p>
+      )}
       {shownError && (
         <p className="inline-error" role="alert" data-testid="model-error">
           {shownError}
         </p>
       )}
       <p className="muted small">
-        Model changes apply immediately and are saved in the local Levo store. Non-loopback endpoints are rejected so
-        screen context cannot silently leave this device.
+        Model changes apply immediately and are saved in the local Levo store (credentials stay in the OS keychain
+        and are never shown again).
       </p>
+      <ol className="setup-steps">
+        <li>Pick a provider and fill in its endpoint, model id, and (for cloud) API key.</li>
+        <li>Choose Test &amp; save, grant macOS permissions below, and check both show ready.</li>
+        <li>For cloud runs choose the Cloud privacy zone so Levo pauses for per-task consent first.</li>
+      </ol>
     </section>
   );
 }

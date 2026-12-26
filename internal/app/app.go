@@ -7,6 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/hangarbay/levo/internal/core/agentloop"
@@ -18,7 +21,9 @@ import (
 	"github.com/hangarbay/levo/internal/core/tasks"
 	"github.com/hangarbay/levo/internal/core/voice"
 	"github.com/hangarbay/levo/internal/domain"
+	"github.com/hangarbay/levo/internal/model/adapters/apitoken"
 	"github.com/hangarbay/levo/internal/model/adapters/local"
+	"github.com/hangarbay/levo/internal/model/credbroker"
 	"github.com/hangarbay/levo/internal/model/gateway"
 	"github.com/hangarbay/levo/internal/model/registry"
 	"github.com/hangarbay/levo/internal/model/spi"
@@ -27,6 +32,7 @@ import (
 	"github.com/hangarbay/levo/internal/storage/consent"
 	memstore "github.com/hangarbay/levo/internal/storage/memory"
 	"github.com/hangarbay/levo/internal/storage/store"
+	"github.com/hangarbay/levo/internal/storage/vault"
 )
 
 // Config configures the runtime.
@@ -37,6 +43,9 @@ type Config struct {
 	ModelID    domain.ModelId
 	ModelURL   string
 	Now        func() time.Time
+	// Vault stores provider credentials. Tests inject an in-memory vault; nil
+	// uses the platform vault (macOS keychain, Windows DPAPI, Linux libsecret).
+	Vault vault.Vault
 }
 
 // App holds the wired runtime.
@@ -60,18 +69,50 @@ type App struct {
 	// re-probes before every dispatch, so the runtime recovers by itself.
 	ModelUnavailable error
 
-	modelAdapter  *local.Adapter
+	modelAdapter  spi.Adapter
 	modelProvider domain.ProviderId
 	modelModel    domain.ModelId
 	modelURL      string
+	modelKind     ProviderKind
+	modelAuthMode domain.AuthMode
+	broker        *credbroker.Broker
+	modelHandle   domain.CredentialHandle
+	modelVaultID  string
+	hasCredential bool
 }
 
-// modelConfig is the persisted model runtime configuration. Local runtimes
-// need no secrets: the endpoint is loopback-only.
+// ProviderKind selects the provider-specific setup and wire format.
+type ProviderKind string
+
+const (
+	ProviderLocal            ProviderKind = "local"
+	ProviderOpenAI           ProviderKind = "openai"
+	ProviderAnthropic        ProviderKind = "anthropic"
+	ProviderOpenAICompatible ProviderKind = "openai-compatible"
+)
+
+// ModelSelection is a model configuration request. APIKey is accepted once,
+// stored through the credential broker and platform vault, and never returned,
+// logged, or persisted in settings.
+type ModelSelection struct {
+	ProviderKind ProviderKind      `json:"provider_kind,omitempty"`
+	ProviderID   domain.ProviderId `json:"provider_id,omitempty"`
+	ModelID      domain.ModelId    `json:"model_id,omitempty"`
+	BaseURL      string            `json:"base_url,omitempty"`
+	APIKey       string            `json:"api_key,omitempty"`
+}
+
+// modelConfig is the persisted model runtime configuration. Credentials are
+// not here: only opaque handle/vault references. Local runtimes need no
+// secrets and use loopback-only endpoints.
 type modelConfig struct {
-	ProviderID string `json:"provider_id,omitempty"`
-	ModelID    string `json:"model_id,omitempty"`
-	BaseURL    string `json:"base_url,omitempty"`
+	ProviderKind    ProviderKind    `json:"provider_kind,omitempty"`
+	ProviderID      string          `json:"provider_id,omitempty"`
+	ModelID         string          `json:"model_id,omitempty"`
+	BaseURL         string          `json:"base_url,omitempty"`
+	AuthMode        domain.AuthMode `json:"auth_mode,omitempty"`
+	CredentialID    string          `json:"credential_id,omitempty"`
+	CredentialVault string          `json:"credential_vault,omitempty"`
 }
 
 const modelConfigKey = "model.config"
@@ -79,11 +120,15 @@ const modelConfigKey = "model.config"
 // ModelStatus is the current local model runtime state for setup UIs. It
 // never contains credentials.
 type ModelStatus struct {
-	ProviderID domain.ProviderId `json:"provider_id"`
-	ModelID    domain.ModelId    `json:"model_id"`
-	BaseURL    string            `json:"base_url"`
-	Reachable  bool              `json:"reachable"`
-	Error      string            `json:"error,omitempty"`
+	ProviderKind    ProviderKind      `json:"provider_kind"`
+	ProviderID      domain.ProviderId `json:"provider_id"`
+	ModelID         domain.ModelId    `json:"model_id"`
+	BaseURL         string            `json:"base_url"`
+	AuthMode        domain.AuthMode   `json:"auth_mode"`
+	HasCredential   bool              `json:"has_credential"`
+	ConsentRequired bool              `json:"consent_required"`
+	Reachable       bool              `json:"reachable"`
+	Error           string            `json:"error,omitempty"`
 }
 
 type clock struct{ now func() time.Time }
@@ -127,9 +172,24 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		model = "llama3"
 	}
 	modelURL := cfg.ModelURL
+	kind := ProviderLocal
+	if provider == "openai" {
+		kind = ProviderOpenAI
+	} else if provider == "anthropic" {
+		kind = ProviderAnthropic
+	}
+	var savedRef *modelConfig
 	if raw, ok, err := st.LoadSetting(ctx, modelConfigKey); err == nil && ok {
 		var saved modelConfig
 		if json.Unmarshal([]byte(raw), &saved) == nil {
+			savedRef = &saved
+			if saved.ProviderKind != "" {
+				kind = saved.ProviderKind
+			} else if saved.ProviderID == "openai" {
+				kind = ProviderOpenAI
+			} else if saved.ProviderID == "anthropic" {
+				kind = ProviderAnthropic
+			}
 			if saved.ProviderID != "" {
 				provider = domain.ProviderId(saved.ProviderID)
 			}
@@ -141,12 +201,37 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			}
 		}
 	}
-	adapter, err := local.New(local.Config{ProviderID: provider, ModelID: model, BaseURL: modelURL, Now: unix})
-	if err != nil {
-		return nil, err
+	v := cfg.Vault
+	if v == nil {
+		v = vault.NewPlatformVault()
 	}
-	probeErr := gw.Register(ctx, adapter)
-	if probeErr != nil && !errors.Is(probeErr, spi.ErrProviderUnavailable) {
+	broker := credbroker.New(v)
+	var adapter spi.Adapter
+	var probeErr error
+	hasCredential := false
+	switch kind {
+	case ProviderLocal:
+		adapter, err = local.New(local.Config{ProviderID: provider, ModelID: model, BaseURL: modelURL, Now: unix})
+		if err != nil {
+			_ = st.Close()
+			return nil, err
+		}
+		probeErr = gw.Register(ctx, adapter)
+	default:
+		handle, restoreErr := broker.Restore(provider, domain.AuthAPIKey, savedRefCredentialID(savedRef), savedRefVaultID(savedRef))
+		if restoreErr != nil {
+			probeErr = restoreErr
+			break
+		}
+		hasCredential = true
+		adapter, err = apitoken.New(cloudAdapterConfig(kind, provider, model, modelURL), broker, handle)
+		if err != nil {
+			_ = st.Close()
+			return nil, err
+		}
+		probeErr = gw.Register(ctx, adapter)
+	}
+	if probeErr != nil && !errors.Is(probeErr, spi.ErrProviderUnavailable) && !errors.Is(probeErr, credbroker.ErrUnknownHandle) && !errors.Is(probeErr, vault.ErrNotFound) {
 		_ = st.Close()
 		return nil, probeErr
 	}
@@ -172,15 +257,22 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Tasks: tasks.New(), Memory: memstore.New(unix), Now: unix,
 		ModelUnavailable: probeErr,
 		modelAdapter:     adapter, modelProvider: provider, modelModel: model, modelURL: modelURL,
+		modelKind: kind, modelAuthMode: authModeFor(kind), broker: broker,
+		hasCredential: hasCredential,
 	}, nil
 }
 
-// ModelStatus probes the configured local model runtime with synthetic data.
-// Callers should bound the context: an unreachable endpoint fails fast.
+// ModelStatus probes the configured model runtime with synthetic data. It
+// never returns credential material. Callers should bound the context: an
+// unreachable endpoint fails fast.
 func (a *App) ModelStatus(ctx context.Context) ModelStatus {
-	st := ModelStatus{ProviderID: a.modelProvider, ModelID: a.modelModel, BaseURL: a.modelURL}
+	st := ModelStatus{
+		ProviderKind: a.modelKind, ProviderID: a.modelProvider, ModelID: a.modelModel,
+		BaseURL: a.modelURL, AuthMode: a.modelAuthMode,
+		HasCredential: a.hasCredential, ConsentRequired: a.modelAuthMode != domain.AuthLocalSocket,
+	}
 	if a.modelAdapter == nil {
-		st.Error = "no model configured"
+		st.Error = "model credential is unavailable; re-enter the API key"
 		return st
 	}
 	if _, err := a.modelAdapter.Probe(ctx); err != nil {
@@ -191,36 +283,177 @@ func (a *App) ModelStatus(ctx context.Context) ModelStatus {
 	return st
 }
 
-// ConfigureModel replaces the local model runtime configuration and probes it.
-// The configuration persists in the local store. A failed probe is reported in
-// the returned status (not as an error) so the setup wizard can save an
-// endpoint that is not started yet; only invalid configuration returns an error.
-func (a *App) ConfigureModel(ctx context.Context, provider domain.ProviderId, model domain.ModelId, baseURL string) (ModelStatus, error) {
-	if provider == "" {
-		provider = "ollama"
+// ActiveProviderID is the provider the setup wizard configured. Cloud starts
+// use it as the only consent candidate.
+func (a *App) ActiveProviderID() domain.ProviderId { return a.modelProvider }
+
+// ActiveModelIsCloud reports whether the configured provider requires
+// per-task egress consent.
+func (a *App) ActiveModelIsCloud() bool { return a.modelAuthMode != domain.AuthLocalSocket }
+
+// ConfigureModel replaces the configured provider and probes it. A failed
+// probe is returned in the status (not as an error) so the wizard can save an
+// endpoint or credential that is not valid/running yet; only invalid
+// configuration returns an error. API keys go straight to the credential
+// broker and platform vault and are never retained by the app.
+func (a *App) ConfigureModel(ctx context.Context, sel ModelSelection) (ModelStatus, error) {
+	if sel.ProviderKind == "" {
+		switch sel.ProviderID {
+		case "openai":
+			sel.ProviderKind = ProviderOpenAI
+		case "anthropic":
+			sel.ProviderKind = ProviderAnthropic
+		default:
+			sel.ProviderKind = ProviderLocal
+		}
 	}
-	adapter, err := local.New(local.Config{ProviderID: provider, ModelID: model, BaseURL: baseURL, Now: a.Now})
-	if err != nil {
-		return ModelStatus{}, err
+	if sel.ProviderID == "" {
+		switch sel.ProviderKind {
+		case ProviderOpenAI:
+			sel.ProviderID = "openai"
+		case ProviderAnthropic:
+			sel.ProviderID = "anthropic"
+		case ProviderOpenAICompatible:
+			sel.ProviderID = "openai-compatible"
+		default:
+			sel.ProviderID = "ollama"
+		}
 	}
-	raw, err := json.Marshal(modelConfig{ProviderID: string(provider), ModelID: string(model), BaseURL: baseURL})
+	if sel.ModelID == "" {
+		return ModelStatus{}, errors.New("model_id is required")
+	}
+	oldProvider, oldKind, oldHasCredential := a.modelProvider, a.modelKind, a.hasCredential
+	var adapter spi.Adapter
+	var handle domain.CredentialHandle
+	var vaultID string
+	var probeErr error
+	switch sel.ProviderKind {
+	case ProviderLocal:
+		localAdapter, err := local.New(local.Config{
+			ProviderID: sel.ProviderID, ModelID: sel.ModelID, BaseURL: sel.BaseURL, Now: a.Now,
+		})
+		if err != nil {
+			return ModelStatus{}, err
+		}
+		adapter, handle, vaultID = localAdapter, domain.CredentialHandle{}, ""
+		if oldProvider != "" && oldProvider != sel.ProviderID {
+			a.Gateway.Unregister(oldProvider)
+		}
+		probeErr = a.Gateway.Register(ctx, adapter)
+	case ProviderOpenAI, ProviderAnthropic, ProviderOpenAICompatible:
+		baseURL, err := cloudBaseURL(sel.ProviderKind, sel.BaseURL)
+		if err != nil {
+			return ModelStatus{}, err
+		}
+		sel.BaseURL = baseURL
+		switch {
+		case sel.APIKey != "":
+			h, vid, err := a.broker.StoreRestorable(sel.ProviderID, domain.AuthAPIKey, sel.APIKey)
+			if err != nil {
+				return ModelStatus{}, err
+			}
+			handle, vaultID = h, vid
+		case a.hasCredential && a.modelProvider == sel.ProviderID && a.modelHandle.HandleID != "":
+			handle, vaultID = a.modelHandle, a.modelVaultID
+		default:
+			return ModelStatus{}, errors.New("api_key is required for cloud providers")
+		}
+		cloudAdapter, err := apitoken.New(cloudAdapterConfig(sel.ProviderKind, sel.ProviderID, sel.ModelID, sel.BaseURL), a.broker, handle)
+		if err != nil {
+			return ModelStatus{}, err
+		}
+		adapter = cloudAdapter
+		if oldProvider != "" && oldProvider != sel.ProviderID {
+			a.Gateway.Unregister(oldProvider)
+		}
+		probeErr = a.Gateway.Register(ctx, adapter)
+	default:
+		return ModelStatus{}, fmt.Errorf("unsupported provider kind %q", sel.ProviderKind)
+	}
+	raw, err := json.Marshal(modelConfig{
+		ProviderKind: sel.ProviderKind, ProviderID: string(sel.ProviderID), ModelID: string(sel.ModelID),
+		BaseURL: sel.BaseURL, AuthMode: authModeFor(sel.ProviderKind),
+		CredentialID: handle.HandleID, CredentialVault: vaultID,
+	})
 	if err != nil {
 		return ModelStatus{}, err
 	}
 	if err := a.Store.SaveSetting(context.Background(), modelConfigKey, string(raw)); err != nil {
 		return ModelStatus{}, err
 	}
-	probeErr := a.Gateway.Register(ctx, adapter)
+	// The old configuration is no longer the active model; forget its stored
+	// credential when the provider changes.
+	if oldKind != sel.ProviderKind && oldHasCredential && oldProvider != sel.ProviderID {
+		_ = a.broker.Forget(oldProvider)
+	}
 	a.modelAdapter = adapter
-	a.modelProvider = provider
-	a.modelModel = model
-	a.modelURL = baseURL
+	a.modelProvider = sel.ProviderID
+	a.modelModel = sel.ModelID
+	a.modelURL = sel.BaseURL
+	a.modelKind = sel.ProviderKind
+	a.modelAuthMode = authModeFor(sel.ProviderKind)
+	a.modelHandle = handle
+	a.modelVaultID = vaultID
+	a.hasCredential = sel.ProviderKind != ProviderLocal
 	a.ModelUnavailable = probeErr
-	st := ModelStatus{ProviderID: provider, ModelID: model, BaseURL: baseURL, Reachable: probeErr == nil}
+	st := ModelStatus{
+		ProviderKind: sel.ProviderKind, ProviderID: sel.ProviderID, ModelID: sel.ModelID, BaseURL: sel.BaseURL,
+		AuthMode: authModeFor(sel.ProviderKind), HasCredential: sel.ProviderKind != ProviderLocal,
+		ConsentRequired: sel.ProviderKind != ProviderLocal, Reachable: probeErr == nil,
+	}
 	if probeErr != nil {
 		st.Error = probeErr.Error()
 	}
 	return st, nil
+}
+
+func authModeFor(kind ProviderKind) domain.AuthMode {
+	if kind == ProviderLocal {
+		return domain.AuthLocalSocket
+	}
+	return domain.AuthAPIKey
+}
+
+func savedRefCredentialID(c *modelConfig) string {
+	if c == nil {
+		return ""
+	}
+	return c.CredentialID
+}
+
+func savedRefVaultID(c *modelConfig) string {
+	if c == nil {
+		return ""
+	}
+	return c.CredentialVault
+}
+
+func cloudAdapterConfig(kind ProviderKind, provider domain.ProviderId, model domain.ModelId, baseURL string) apitoken.Config {
+	cfg := apitoken.Config{ProviderID: provider, ModelID: model, BaseURL: baseURL}
+	switch kind {
+	case ProviderAnthropic:
+		cfg.AuthHeader = "x-api-key"
+		cfg.ExtraHeaders = map[string]string{"anthropic-version": "2023-06-01"}
+	}
+	return cfg
+}
+
+func cloudBaseURL(kind ProviderKind, supplied string) (string, error) {
+	if supplied == "" {
+		switch kind {
+		case ProviderOpenAI:
+			supplied = "https://api.openai.com"
+		case ProviderAnthropic:
+			supplied = "https://api.anthropic.com"
+		default:
+			return "", errors.New("base_url is required")
+		}
+	}
+	u, err := url.Parse(supplied)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return "", errors.New("cloud providers require an https base URL")
+	}
+	return strings.TrimRight(supplied, "/"), nil
 }
 
 type dispatch struct{ orch *orchestrator.Orchestrator }

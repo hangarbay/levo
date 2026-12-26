@@ -101,18 +101,26 @@ export interface LevoEvent {
   payload: Record<string, string>;
 }
 
+export type ProviderKind = "openai" | "anthropic" | "openai-compatible" | "local";
+
 export interface ModelStatus {
+  provider_kind: ProviderKind;
   provider_id: string;
   model_id: string;
   base_url: string;
+  auth_mode: string;
+  has_credential: boolean;
+  consent_required: boolean;
   reachable: boolean;
   error?: string;
 }
 
 export interface ModelConfig {
+  provider_kind: ProviderKind;
   provider_id?: string;
   model_id: string;
   base_url: string;
+  api_key?: string;
 }
 
 export interface StartRunInput {
@@ -298,9 +306,13 @@ export class LevoClient implements LevoApi {
 
   async getModel(): Promise<ModelStatus> {
     return (await this.request<ModelStatus | undefined>("GET", "/api/model")) ?? {
+      provider_kind: "local",
       provider_id: "",
       model_id: "",
       base_url: "",
+      auth_mode: "LocalSocket",
+      has_credential: false,
+      consent_required: false,
       reachable: false,
     };
   }

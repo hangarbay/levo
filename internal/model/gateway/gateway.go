@@ -94,6 +94,23 @@ func New(reg *registry.Registry, consents ConsentReader, bus *eventbus.Bus, usag
 
 func (g *Gateway) nowUnix() int64 { return g.clock.Now().UTC().Unix() }
 
+// Unregister removes an adapter and invalidates its cached probe so the
+// gateway stops routing to a provider that is no longer configured.
+func (g *Gateway) Unregister(providerID domain.ProviderId) {
+	g.mu.Lock()
+	delete(g.adapters, providerID)
+	for i, id := range g.order {
+		if id == providerID {
+			g.order = append(g.order[:i], g.order[i+1:]...)
+			break
+		}
+	}
+	g.mu.Unlock()
+	if g.registry != nil {
+		_ = g.registry.Invalidate(providerID, "provider reconfigured")
+	}
+}
+
 // Register stores adapter and runs its initial synthetic probe. The adapter is
 // kept even when the probe fails so the gateway can re-probe it later; the
 // probe error is returned (fail closed: an unprobed adapter never matches).

@@ -60,6 +60,14 @@ that enforces it.
 
 ### Secrets and the vault
 
+- Provider API keys entered in Model setup are stored through the credential
+  broker into the OS vault; only opaque handle/vault references are persisted
+  in SQLite settings, and keys are never returned by the API UI, logged, or
+  placed in error text.
+- Cloud model runs require the Cloud privacy zone and per-task consent; starts
+  without consent fail closed and emit ConsentRequested naming the provider and
+  scope, and only the redacted extract is dispatched after consent.
+
 - `internal/storage/vault` is imported only by `internal/model/credbroker`, and
   the broker keeps no secret material after `Store` returns; adapters get
   secrets only through `Resolve` on a handle they were given.

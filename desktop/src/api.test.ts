@@ -453,18 +453,37 @@ describe("global fetch receiver and model API", () => {
       if (url.endsWith("/api/model") && calls.length === 1) {
         return {
           status: 200,
-          body: { provider_id: "ollama", model_id: "llama3", base_url: "http://127.0.0.1:11434", reachable: false },
+          body: {
+            provider_kind: "local",
+            provider_id: "ollama",
+            model_id: "llama3",
+            base_url: "http://127.0.0.1:11434",
+            auth_mode: "LocalSocket",
+            has_credential: false,
+            consent_required: false,
+            reachable: false,
+          },
         };
       }
       return {
         status: 200,
-        body: { provider_id: "ollama", model_id: "qwen2.5", base_url: "http://127.0.0.1:11434", reachable: true },
+        body: {
+          provider_kind: "local",
+          provider_id: "ollama",
+          model_id: "qwen2.5",
+          base_url: "http://127.0.0.1:11434",
+          auth_mode: "LocalSocket",
+          has_credential: false,
+          consent_required: false,
+          reachable: true,
+        },
       };
     });
     const client = new LevoClient({ baseUrl: "http://127.0.0.1:8787", token: "t", fetchImpl: fetch });
     const status = await client.getModel();
     expect(status.reachable).toBe(false);
     const saved = await client.configureModel({
+      provider_kind: "local",
       provider_id: "ollama",
       model_id: "qwen2.5",
       base_url: "http://127.0.0.1:11434",

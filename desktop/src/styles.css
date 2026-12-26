@@ -1257,3 +1257,22 @@ select {
 .model-down {
   color: var(--yellow);
 }
+
+.setup-note {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--surface0);
+  border-radius: var(--radius-sm);
+  background: var(--mantle);
+  color: var(--subtext0);
+  font-size: 12.5px;
+}
+
+.setup-note.consent-note {
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+
+.connection-help {
+  margin: 8px 0 0;
+}
