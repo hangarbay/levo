@@ -1276,3 +1276,12 @@ select {
 .connection-help {
   margin: 8px 0 0;
 }
+
+.login-pending {
+  margin: 8px 0 0;
+  color: var(--text);
+}
+
+.login-pending a {
+  color: var(--lav);
+}

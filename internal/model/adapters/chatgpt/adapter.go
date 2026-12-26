@@ -1,0 +1,240 @@
+package chatgpt
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hangarbay/levo/internal/domain"
+	"github.com/hangarbay/levo/internal/model/credbroker"
+	"github.com/hangarbay/levo/internal/model/spi"
+)
+
+// TokenSource supplies a valid ChatGPT OAuth token, refreshing it when needed.
+type TokenSource interface {
+	Token(ctx context.Context) (*Token, error)
+}
+
+// Manager resolves the token bundle from the credential broker and refreshes
+// it ahead of expiry, rotating the stored secret through the broker.
+type Manager struct {
+	broker *credbroker.Broker
+	handle domain.CredentialHandle
+	now    func() int64
+	mu     sync.Mutex
+}
+
+func NewManager(broker *credbroker.Broker, handle domain.CredentialHandle) *Manager {
+	return &Manager{broker: broker, handle: handle, now: func() int64 { return time.Now().Unix() }}
+}
+
+func (m *Manager) Token(ctx context.Context) (*Token, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	secret, err := m.broker.Resolve(ctx, m.handle)
+	if err != nil {
+		return nil, spi.Wrap(m.handle.ProviderID, spi.ErrAuthRejected, "ChatGPT credential unavailable")
+	}
+	var tok Token
+	if err := json.Unmarshal([]byte(secret), &tok); err != nil || tok.AccessToken == "" {
+		return nil, spi.Wrap(m.handle.ProviderID, spi.ErrAuthRejected, "ChatGPT credential is invalid")
+	}
+	if tok.RefreshToken != "" && tok.ExpiresAt <= m.now()+60 {
+		refreshed, err := RefreshToken(ctx, tok.RefreshToken)
+		if err != nil {
+			return nil, spi.Wrap(m.handle.ProviderID, spi.ErrAuthRejected, "ChatGPT token refresh failed")
+		}
+		raw, err := json.Marshal(refreshed)
+		if err != nil {
+			return nil, spi.Wrap(m.handle.ProviderID, spi.ErrAuthRejected, "ChatGPT token encode failed")
+		}
+		if err := m.broker.Rotate(m.handle, string(raw)); err != nil {
+			return nil, spi.Wrap(m.handle.ProviderID, spi.ErrAuthRejected, "ChatGPT token persistence failed")
+		}
+		tok = *refreshed
+	}
+	return &tok, nil
+}
+
+// Config configures the ChatGPT subscription adapter.
+type Config struct {
+	ProviderID   domain.ProviderId
+	ModelID      domain.ModelId
+	BaseURL      string
+	Capabilities []domain.Capability
+	ContextLimit int
+	Tokens       TokenSource
+	Client       *http.Client
+	Now          func() int64
+}
+
+// Adapter uses the official ChatGPT Codex backend with a subscription token.
+type Adapter struct {
+	cfg    Config
+	client *http.Client
+	now    func() int64
+}
+
+func New(cfg Config) (*Adapter, error) {
+	if cfg.ProviderID == "" || cfg.ModelID == "" || cfg.Tokens == nil {
+		return nil, errors.New("chatgpt: provider, model, and token source are required")
+	}
+	if cfg.BaseURL == "" {
+		cfg.BaseURL = CodexBaseURL
+	}
+	if len(cfg.Capabilities) == 0 {
+		cfg.Capabilities = []domain.Capability{domain.CapTextGeneration, domain.CapToolCalls}
+	}
+	if cfg.ContextLimit == 0 {
+		cfg.ContextLimit = 128000
+	}
+	if cfg.Client == nil {
+		cfg.Client = &http.Client{Timeout: 120 * time.Second}
+	}
+	if cfg.Now == nil {
+		cfg.Now = func() int64 { return time.Now().Unix() }
+	}
+	return &Adapter{cfg: cfg, client: cfg.Client, now: cfg.Now}, nil
+}
+
+func (a *Adapter) Record() domain.ProviderRecord {
+	return domain.ProviderRecord{
+		ProviderID:   a.cfg.ProviderID,
+		ModelID:      a.cfg.ModelID,
+		Capabilities: append([]domain.Capability(nil), a.cfg.Capabilities...),
+		AuthMode:     domain.AuthSubscriptionSession,
+		ContextLimit: a.cfg.ContextLimit,
+		LatencyClass: "cloud",
+	}
+}
+
+func (a *Adapter) headers(ctx context.Context) (map[string]string, error) {
+	tok, err := a.cfg.Tokens.Token(ctx)
+	if err != nil {
+		return nil, err
+	}
+	h := map[string]string{
+		"Authorization": "Bearer " + tok.AccessToken,
+		"originator":    "levo",
+		"Accept":        "application/json",
+	}
+	if tok.AccountID != "" {
+		h["chatgpt-account-id"] = tok.AccountID
+	}
+	return h, nil
+}
+
+// Probe checks the official Codex model catalog with synthetic data only.
+func (a *Adapter) Probe(ctx context.Context) (domain.ProbeResult, error) {
+	res := domain.ProbeResult{ProviderID: a.cfg.ProviderID, ProbedAt: a.now(), Synthetic: true, Capabilities: append([]domain.Capability(nil), a.cfg.Capabilities...)}
+	headers, err := a.headers(ctx)
+	if err != nil {
+		return res, err
+	}
+	url := strings.TrimRight(a.cfg.BaseURL, "/") + "/models?client_version=999.0.0"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return res, spi.Wrap(a.cfg.ProviderID, spi.ErrProviderUnavailable, "build probe")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return res, spi.Wrap(a.cfg.ProviderID, spi.ErrProviderUnavailable, "probe failed")
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	if resp.StatusCode == http.StatusOK {
+		res.Reachable = true
+		res.AuthValid = true
+		return res, nil
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		res.Reachable = true
+		return res, spi.MapStatus(a.cfg.ProviderID, resp.StatusCode)
+	}
+	return res, spi.MapStatus(a.cfg.ProviderID, resp.StatusCode)
+}
+
+type responsesRequest struct {
+	Model  string `json:"model"`
+	Input  string `json:"input"`
+	Stream bool   `json:"stream"`
+}
+
+type responsesResponse struct {
+	OutputText string `json:"output_text"`
+	Output     []struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	} `json:"output"`
+	Usage struct {
+		InputTokens  int64 `json:"input_tokens"`
+		OutputTokens int64 `json:"output_tokens"`
+	} `json:"usage"`
+}
+
+// Complete sends only the redacted extract to the official Codex Responses
+// endpoint. A missing extract is refused before any network call.
+func (a *Adapter) Complete(ctx context.Context, req spi.Request) (domain.ModelResponse, error) {
+	if req.Extract == nil {
+		return domain.ModelResponse{}, spi.Wrap(a.cfg.ProviderID, spi.ErrRedactionRequired, "cloud call without redacted extract")
+	}
+	headers, err := a.headers(ctx)
+	if err != nil {
+		return domain.ModelResponse{}, err
+	}
+	body, err := json.Marshal(responsesRequest{Model: string(a.cfg.ModelID), Input: req.Extract.Text})
+	if err != nil {
+		return domain.ModelResponse{}, spi.Wrap(a.cfg.ProviderID, spi.ErrBadResponse, "encode request")
+	}
+	url := strings.TrimRight(a.cfg.BaseURL, "/") + "/responses"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return domain.ModelResponse{}, spi.Wrap(a.cfg.ProviderID, spi.ErrProviderUnavailable, "build request")
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		httpReq.Header.Set(k, v)
+	}
+	resp, err := a.client.Do(httpReq)
+	if err != nil {
+		return domain.ModelResponse{}, spi.Wrap(a.cfg.ProviderID, spi.ErrProviderUnavailable, "request failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+		return domain.ModelResponse{}, spi.MapStatus(a.cfg.ProviderID, resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return domain.ModelResponse{}, spi.Wrap(a.cfg.ProviderID, spi.ErrProviderUnavailable, "read response")
+	}
+	var parsed responsesResponse
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return domain.ModelResponse{}, spi.Wrap(a.cfg.ProviderID, spi.ErrBadResponse, "unexpected response shape")
+	}
+	text := parsed.OutputText
+	if text == "" {
+		for _, out := range parsed.Output {
+			for _, c := range out.Content {
+				if c.Text != "" {
+					text += c.Text
+				}
+			}
+		}
+	}
+	if text == "" {
+		return domain.ModelResponse{}, spi.Wrap(a.cfg.ProviderID, spi.ErrBadResponse, "empty response")
+	}
+	return spi.ToModelResponse(text, spi.ChatUsage{TokensIn: parsed.Usage.InputTokens, TokensOut: parsed.Usage.OutputTokens}), nil
+}

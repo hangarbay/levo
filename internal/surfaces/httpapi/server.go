@@ -50,6 +50,8 @@ func NewWithFrontend(a *app.App, token string, frontend http.Handler) (*Server, 
 	mux.HandleFunc("GET /api/events", s.auth(s.handleEvents))
 	mux.HandleFunc("GET /api/model", s.auth(s.handleModelStatus))
 	mux.HandleFunc("POST /api/model", s.auth(s.handleModelConfigure))
+	mux.HandleFunc("POST /api/model/chatgpt/login", s.auth(s.handleChatGPTLoginStart))
+	mux.HandleFunc("GET /api/model/chatgpt/login/{id}", s.auth(s.handleChatGPTLoginStatus))
 	mux.HandleFunc("GET /api/tasks", s.auth(s.handleTasks))
 	mux.HandleFunc("GET /api/permissions", s.auth(s.handlePermissions))
 	mux.HandleFunc("POST /api/permissions/{name}/request", s.auth(s.handleRequestPermission))

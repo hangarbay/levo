@@ -62,6 +62,7 @@ describe("ModelSetup", () => {
     );
     expect(options).toEqual([
       "OpenAI (API key)",
+      "ChatGPT subscription (browser login)",
       "Anthropic (API key)",
       "Other provider (OpenAI-compatible)",
       "Ollama / local runtime",
@@ -145,5 +146,57 @@ describe("ModelSetup", () => {
     fireEvent.click(screen.getByTestId("model-save"));
     expect(await screen.findByRole("alert")).toHaveTextContent("cloud providers require an https base URL");
     expect(dispatch).toHaveBeenCalledWith({ type: "model/failed", error: "cloud providers require an https base URL" });
+  });
+});
+
+describe("ModelSetup ChatGPT subscription login", () => {
+  it("starts the official browser login, polls it, and refreshes the model", async () => {
+    const startChatGPTLogin = vi.fn(async () => ({
+      login_id: "login-1",
+      auth_url: "https://auth.openai.com/oauth/authorize?x=1",
+    }));
+    let attempts = 0;
+    const getChatGPTLogin = vi.fn(async () => {
+      attempts += 1;
+      if (attempts < 2) return { status: "pending" as const };
+      return { status: "completed" as const };
+    });
+    const getModel = vi.fn(async (): Promise<ModelStatus> => ({
+      provider_kind: "chatgpt",
+      provider_id: "chatgpt",
+      model_id: "gpt-5.1-codex",
+      base_url: "https://chatgpt.com/backend-api/codex",
+      auth_mode: "SubscriptionSession",
+      has_credential: true,
+      consent_required: true,
+      reachable: true,
+    }));
+    const client = {
+      ...fakeClient(),
+      startChatGPTLogin,
+      getChatGPTLogin,
+      getModel,
+    } as unknown as LevoApi;
+    const dispatch = vi.fn();
+    render(<ModelSetup model={localUnreachable} client={client} dispatch={dispatch} loginPollMs={5} />);
+
+    fireEvent.change(screen.getByTestId("model-provider-kind"), { target: { value: "chatgpt" } });
+    expect(screen.queryByTestId("model-base-url")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("model-api-key")).not.toBeInTheDocument();
+    expect(screen.getByTestId("provider-guidance")).toHaveTextContent("OAuth loopback PKCE flow");
+    expect(screen.getByTestId("cloud-consent-note")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("model-save"));
+    await waitFor(() => expect(startChatGPTLogin).toHaveBeenCalledWith({
+      provider_id: "chatgpt",
+      model_id: "gpt-5.1-codex",
+    }));
+    expect(await screen.findByTestId("chatgpt-login-pending")).toHaveTextContent("Open the ChatGPT sign-in page");
+    await waitFor(() => expect(getChatGPTLogin).toHaveBeenCalledWith("login-1"), { timeout: 1000 });
+    await waitFor(() => expect(dispatch).toHaveBeenCalledWith({
+      type: "model/fetched",
+      model: expect.objectContaining({ provider_kind: "chatgpt", consent_required: true }),
+    }));
+    expect(screen.queryByTestId("chatgpt-login-pending")).not.toBeInTheDocument();
   });
 });

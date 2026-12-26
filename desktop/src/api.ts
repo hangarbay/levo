@@ -101,7 +101,7 @@ export interface LevoEvent {
   payload: Record<string, string>;
 }
 
-export type ProviderKind = "openai" | "anthropic" | "openai-compatible" | "local";
+export type ProviderKind = "openai" | "chatgpt" | "anthropic" | "openai-compatible" | "local";
 
 export interface ModelStatus {
   provider_kind: ProviderKind;
@@ -112,6 +112,17 @@ export interface ModelStatus {
   has_credential: boolean;
   consent_required: boolean;
   reachable: boolean;
+  error?: string;
+}
+
+export interface ChatGPTLoginStart {
+  login_id: string;
+  auth_url: string;
+}
+
+export interface ChatGPTLoginState {
+  status: "pending" | "completed" | "failed";
+  auth_url?: string;
   error?: string;
 }
 
@@ -180,6 +191,8 @@ export interface LevoApi {
   getTasks(): Promise<TaskItem[]>;
   getModel(): Promise<ModelStatus>;
   configureModel(config: ModelConfig): Promise<ModelStatus>;
+  startChatGPTLogin(input: { provider_id?: string; model_id: string }): Promise<ChatGPTLoginStart>;
+  getChatGPTLogin(loginId: string): Promise<ChatGPTLoginState>;
   getPermissions(): Promise<Record<string, string>>;
   requestPermission(permission: string): Promise<{ state: string }>;
   activateTask(taskId: string): Promise<{ state: TaskState }>;
@@ -319,6 +332,14 @@ export class LevoClient implements LevoApi {
 
   configureModel(config: ModelConfig): Promise<ModelStatus> {
     return this.request("POST", "/api/model", config);
+  }
+
+  startChatGPTLogin(input: { provider_id?: string; model_id: string }): Promise<ChatGPTLoginStart> {
+    return this.request("POST", "/api/model/chatgpt/login", input);
+  }
+
+  getChatGPTLogin(loginId: string): Promise<ChatGPTLoginState> {
+    return this.request("GET", `/api/model/chatgpt/login/${encodeURIComponent(loginId)}`);
   }
 
   async getPermissions(): Promise<Record<string, string>> {

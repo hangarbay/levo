@@ -83,6 +83,31 @@ func (b *Broker) Store(provider domain.ProviderId, authMode domain.AuthMode, sec
 	return domain.CredentialHandle{ProviderID: provider, AuthMode: authMode, HandleID: id}, nil
 }
 
+// Rotate replaces the secret behind an existing handle, keeping the handle
+// stable. The adapter uses it when an OAuth refresh rotates credentials.
+func (b *Broker) Rotate(handle domain.CredentialHandle, secret string) error {
+	if strings.TrimSpace(secret) == "" {
+		return ErrCredentialMissing
+	}
+	b.mu.Lock()
+	r, ok := b.refs[handle.HandleID]
+	b.mu.Unlock()
+	if !ok || r.provider != handle.ProviderID {
+		return ErrUnknownHandle
+	}
+	newVaultID, err := b.vault.Store(handle.ProviderID, secret)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	if current, ok := b.refs[handle.HandleID]; ok && current.provider == handle.ProviderID {
+		current.vaultID = newVaultID
+		b.refs[handle.HandleID] = current
+	}
+	b.mu.Unlock()
+	return nil
+}
+
 // Resolve returns the secret material for a handle. It is the only way for an
 // adapter to obtain a secret, and it verifies that the handle belongs to the
 // recorded provider.

@@ -70,7 +70,7 @@ func desktop(args []string) error {
 	a, err := app.New(ctx, app.Config{
 		StorePath: dbPath, Driver: autodriver.New(),
 		ProviderID: domain.ProviderId(*provider), ModelID: domain.ModelId(*model),
-		ModelURL: *modelURL, Now: time.Now,
+		ModelURL: *modelURL, Now: time.Now, OpenBrowser: openExternalURL,
 	})
 	if err != nil {
 		return err

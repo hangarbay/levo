@@ -50,3 +50,31 @@ func (s *Server) handleModelConfigure(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, status)
 }
+
+func (s *Server) handleChatGPTLoginStart(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ProviderID string `json:"provider_id"`
+		ModelID    string `json:"model_id"`
+	}
+	if err := decode(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	id, authURL, err := s.app.StartChatGPTLogin(ctx, domain.ProviderId(strings.TrimSpace(req.ProviderID)), domain.ModelId(strings.TrimSpace(req.ModelID)))
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"login_id": id, "auth_url": authURL})
+}
+
+func (s *Server) handleChatGPTLoginStatus(w http.ResponseWriter, r *http.Request) {
+	status, ok := s.app.ChatGPTLoginStatus(r.PathValue("id"))
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown login"})
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}

@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/hangarbay/levo/internal/app"
 	"github.com/hangarbay/levo/internal/domain"
+	"github.com/hangarbay/levo/internal/model/credbroker"
 	"github.com/hangarbay/levo/internal/storage/vault"
 	"github.com/hangarbay/levo/internal/testkit"
 	"github.com/hangarbay/levo/internal/testkit/fakedriver"
@@ -135,5 +137,68 @@ func TestCloudBaseURL_RequiresHTTPS(t *testing.T) {
 		BaseURL: srv.URL, APIKey: "k",
 	}); err == nil {
 		t.Fatal("plain-http cloud endpoint accepted")
+	}
+}
+
+func TestChatGPTConfigRestoresAndUsesLoginFlow(t *testing.T) {
+	ctx := context.Background()
+	db := testkit.TempSQLitePath(t)
+	v := vault.NewMemoryVault()
+	a := newAppForModel(t, db, v)
+	if _, err := a.ConfigureModel(ctx, app.ModelSelection{
+		ProviderKind: app.ProviderChatGPT, ProviderID: "chatgpt", ModelID: "gpt-5.1-codex",
+	}); err == nil || !strings.Contains(err.Error(), "sign-in flow") {
+		t.Fatalf("direct ChatGPT configure err = %v", err)
+	}
+
+	// Simulate the token bundle and saved config a completed sign-in writes.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"models":[]}`))
+	}))
+	defer srv.Close()
+	b := credbroker.New(v)
+	handle, vaultID, err := b.StoreRestorable("chatgpt", domain.AuthSubscriptionSession,
+		`{"access_token":"at","refresh_token":"rt","expires_at":4102444800,"account_id":"acct"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"provider_kind": "chatgpt", "provider_id": "chatgpt", "model_id": "gpt-5.1-codex",
+		"base_url": srv.URL, "auth_mode": "SubscriptionSession",
+		"credential_id": handle.HandleID, "credential_vault": vaultID,
+	})
+	if err := a.Store.SaveSetting(ctx, "model.config", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	_ = a.Store.Close()
+
+	a2 := newAppForModel(t, db, v)
+	status := a2.ModelStatus(ctx)
+	if status.ProviderKind != app.ProviderChatGPT || status.AuthMode != domain.AuthSubscriptionSession ||
+		!status.HasCredential || !status.ConsentRequired || !status.Reachable {
+		t.Fatalf("restored ChatGPT status = %+v", status)
+	}
+	if !a2.ActiveModelIsCloud() {
+		t.Fatal("ChatGPT subscription should be cloud consent-gated")
+	}
+
+	// Login start returns an official authorization URL and pending status; the
+	// flow can be cancelled cleanly.
+	id, authURL, err := a2.StartChatGPTLogin(ctx, "chatgpt", "gpt-5.1-codex")
+	if err != nil {
+		t.Skipf("OAuth callback ports unavailable: %v", err)
+	}
+	if id == "" || !strings.Contains(authURL, "auth.openai.com/oauth/authorize") {
+		t.Fatalf("login start = %q %q", id, authURL)
+	}
+	if st, ok := a2.ChatGPTLoginStatus(id); !ok || st.Status != "pending" {
+		t.Fatalf("login status = %+v, %v", st, ok)
+	}
+	if !a2.CancelChatGPTLogin(id) {
+		t.Fatal("CancelChatGPTLogin = false")
 	}
 }

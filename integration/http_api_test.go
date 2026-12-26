@@ -493,3 +493,47 @@ func TestCloudModelConsentGate(t *testing.T) {
 		t.Fatalf("consented cloud start = %d %v", code, res)
 	}
 }
+
+// TestChatGPTLoginAPIGate covers the ChatGPT subscription sign-in endpoints:
+// an authenticated user can start the official OAuth flow, poll its pending
+// state, and cancel it cleanly.
+func TestChatGPTLoginAPIGate(t *testing.T) {
+	a, err := app.New(context.Background(), app.Config{
+		StorePath: testkit.TempSQLitePath(t), Driver: fakedriver.New(),
+		ModelURL: "http://127.0.0.1:1", ModelID: "llama3", Now: time.Now,
+		Vault: vault.NewMemoryVault(), OpenBrowser: func(string) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Store.Close()
+	srv, err := httpapi.New(a, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	if code, _ := apiCall(t, "POST", ts.URL+"/api/model/chatgpt/login", "", map[string]string{"model_id": "gpt-5.1-codex"}); code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated login start = %d, want 401", code)
+	}
+	code, started := apiCall(t, "POST", ts.URL+"/api/model/chatgpt/login", "test-token", map[string]string{"model_id": "gpt-5.1-codex"})
+	if code != 200 {
+		t.Skipf("OAuth callback port unavailable: %d %v", code, started)
+	}
+	loginID, _ := started["login_id"].(string)
+	authURL, _ := started["auth_url"].(string)
+	if loginID == "" || !strings.Contains(authURL, "auth.openai.com/oauth/authorize") {
+		t.Fatalf("login start = %v", started)
+	}
+	code, status := apiCall(t, "GET", ts.URL+"/api/model/chatgpt/login/"+loginID, "test-token", nil)
+	if code != 200 || status["status"] != "pending" {
+		t.Fatalf("login status = %d %v", code, status)
+	}
+	if !a.CancelChatGPTLogin(loginID) {
+		t.Fatal("cancel login failed")
+	}
+	if code, _ := apiCall(t, "GET", ts.URL+"/api/model/chatgpt/login/"+loginID, "test-token", nil); code != http.StatusNotFound {
+		t.Fatalf("cancelled login status = %d, want 404", code)
+	}
+}

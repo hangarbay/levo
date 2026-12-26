@@ -77,6 +77,17 @@ After connecting, the shell shows two guided setup panels:
   open the matching System Settings pane for Accessibility, Screen Recording,
   and optional Microphone.
 
+## ChatGPT subscription sign-in
+
+The ChatGPT subscription option uses the official OAuth authorization-code +
+PKCE loopback flow (the same public Codex client as the Codex CLI/Crush): the
+browser receives OpenAI's authorization page, the callback on 127.0.0.1:1455
+(or 1457) returns the code, and the token bundle is stored only in the OS
+vault through the credential broker. Passwords are never requested or stored.
+ChatGPT subscription access is separate from OpenAI API billing and plan limits
+apply. The session is consent-gated like any cloud provider; after sign-in,
+choose the Cloud privacy zone for runs so Levo pauses for per-task consent.
+
 ## macOS permissions
 
 The shell shows the permission status the Go runtime reports

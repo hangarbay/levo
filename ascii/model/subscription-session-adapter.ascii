@@ -39,3 +39,9 @@ feature CompleteSubscriptionSession
   example plan-supported
     the plan exposes a plan-included API endpoint => the adapter probes it with
     synthetic data and reports capabilities and quota to the registry
+
+  example chatgpt-login
+    the user signs in with a ChatGPT subscription through the official OAuth
+    loopback PKCE flow => only the OAuth token bundle is stored through
+    model.credential-broker, and requests go to the official Codex backend
+    (never a password or chat UI automation)

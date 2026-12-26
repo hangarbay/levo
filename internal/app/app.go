@@ -5,11 +5,14 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hangarbay/levo/internal/core/agentloop"
@@ -22,6 +25,7 @@ import (
 	"github.com/hangarbay/levo/internal/core/voice"
 	"github.com/hangarbay/levo/internal/domain"
 	"github.com/hangarbay/levo/internal/model/adapters/apitoken"
+	"github.com/hangarbay/levo/internal/model/adapters/chatgpt"
 	"github.com/hangarbay/levo/internal/model/adapters/local"
 	"github.com/hangarbay/levo/internal/model/credbroker"
 	"github.com/hangarbay/levo/internal/model/gateway"
@@ -46,6 +50,9 @@ type Config struct {
 	// Vault stores provider credentials. Tests inject an in-memory vault; nil
 	// uses the platform vault (macOS keychain, Windows DPAPI, Linux libsecret).
 	Vault vault.Vault
+	// OpenBrowser opens an authorization URL in the system browser. Optional;
+	// tests leave it nil.
+	OpenBrowser func(string)
 }
 
 // App holds the wired runtime.
@@ -79,6 +86,24 @@ type App struct {
 	modelHandle   domain.CredentialHandle
 	modelVaultID  string
 	hasCredential bool
+	modelMu       sync.Mutex
+	openBrowser   func(string)
+
+	loginMu       sync.Mutex
+	chatgptLogins map[string]*chatGPTLogin
+}
+
+type chatGPTLogin struct {
+	flow    *chatgpt.Flow
+	authURL string
+	status  ChatGPTLoginStatus
+}
+
+// ChatGPTLoginStatus is the polled state of an in-progress ChatGPT sign-in.
+type ChatGPTLoginStatus struct {
+	Status  string `json:"status"` // pending | completed | failed
+	AuthURL string `json:"auth_url,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // ProviderKind selects the provider-specific setup and wire format.
@@ -89,6 +114,7 @@ const (
 	ProviderOpenAI           ProviderKind = "openai"
 	ProviderAnthropic        ProviderKind = "anthropic"
 	ProviderOpenAICompatible ProviderKind = "openai-compatible"
+	ProviderChatGPT          ProviderKind = "chatgpt"
 )
 
 // ModelSelection is a model configuration request. APIKey is accepted once,
@@ -177,6 +203,8 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		kind = ProviderOpenAI
 	} else if provider == "anthropic" {
 		kind = ProviderAnthropic
+	} else if provider == "chatgpt" {
+		kind = ProviderChatGPT
 	}
 	var savedRef *modelConfig
 	if raw, ok, err := st.LoadSetting(ctx, modelConfigKey); err == nil && ok {
@@ -189,6 +217,8 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 				kind = ProviderOpenAI
 			} else if saved.ProviderID == "anthropic" {
 				kind = ProviderAnthropic
+			} else if saved.ProviderID == "chatgpt" {
+				kind = ProviderChatGPT
 			}
 			if saved.ProviderID != "" {
 				provider = domain.ProviderId(saved.ProviderID)
@@ -218,22 +248,26 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		}
 		probeErr = gw.Register(ctx, adapter)
 	default:
-		handle, restoreErr := broker.Restore(provider, domain.AuthAPIKey, savedRefCredentialID(savedRef), savedRefVaultID(savedRef))
+		authMode := authModeFor(kind)
+		handle, restoreErr := broker.Restore(provider, authMode, savedRefCredentialID(savedRef), savedRefVaultID(savedRef))
 		if restoreErr != nil {
 			probeErr = restoreErr
 			break
 		}
 		hasCredential = true
-		adapter, err = apitoken.New(cloudAdapterConfig(kind, provider, model, modelURL), broker, handle)
+		if kind == ProviderChatGPT {
+			adapter, err = chatgpt.New(chatgpt.Config{
+				ProviderID: provider, ModelID: model, BaseURL: modelURL,
+				Tokens: chatgpt.NewManager(broker, handle),
+			})
+		} else {
+			adapter, err = apitoken.New(cloudAdapterConfig(kind, provider, model, modelURL), broker, handle)
+		}
 		if err != nil {
 			_ = st.Close()
 			return nil, err
 		}
 		probeErr = gw.Register(ctx, adapter)
-	}
-	if probeErr != nil && !errors.Is(probeErr, spi.ErrProviderUnavailable) && !errors.Is(probeErr, credbroker.ErrUnknownHandle) && !errors.Is(probeErr, vault.ErrNotFound) {
-		_ = st.Close()
-		return nil, probeErr
 	}
 
 	runner := agentloop.New(agentloop.Deps{
@@ -258,7 +292,8 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		ModelUnavailable: probeErr,
 		modelAdapter:     adapter, modelProvider: provider, modelModel: model, modelURL: modelURL,
 		modelKind: kind, modelAuthMode: authModeFor(kind), broker: broker,
-		hasCredential: hasCredential,
+		hasCredential: hasCredential, openBrowser: cfg.OpenBrowser,
+		chatgptLogins: map[string]*chatGPTLogin{},
 	}, nil
 }
 
@@ -266,6 +301,8 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 // never returns credential material. Callers should bound the context: an
 // unreachable endpoint fails fast.
 func (a *App) ModelStatus(ctx context.Context) ModelStatus {
+	a.modelMu.Lock()
+	defer a.modelMu.Unlock()
 	st := ModelStatus{
 		ProviderKind: a.modelKind, ProviderID: a.modelProvider, ModelID: a.modelModel,
 		BaseURL: a.modelURL, AuthMode: a.modelAuthMode,
@@ -285,11 +322,19 @@ func (a *App) ModelStatus(ctx context.Context) ModelStatus {
 
 // ActiveProviderID is the provider the setup wizard configured. Cloud starts
 // use it as the only consent candidate.
-func (a *App) ActiveProviderID() domain.ProviderId { return a.modelProvider }
+func (a *App) ActiveProviderID() domain.ProviderId {
+	a.modelMu.Lock()
+	defer a.modelMu.Unlock()
+	return a.modelProvider
+}
 
 // ActiveModelIsCloud reports whether the configured provider requires
 // per-task egress consent.
-func (a *App) ActiveModelIsCloud() bool { return a.modelAuthMode != domain.AuthLocalSocket }
+func (a *App) ActiveModelIsCloud() bool {
+	a.modelMu.Lock()
+	defer a.modelMu.Unlock()
+	return a.modelAuthMode != domain.AuthLocalSocket
+}
 
 // ConfigureModel replaces the configured provider and probes it. A failed
 // probe is returned in the status (not as an error) so the wizard can save an
@@ -297,6 +342,8 @@ func (a *App) ActiveModelIsCloud() bool { return a.modelAuthMode != domain.AuthL
 // configuration returns an error. API keys go straight to the credential
 // broker and platform vault and are never retained by the app.
 func (a *App) ConfigureModel(ctx context.Context, sel ModelSelection) (ModelStatus, error) {
+	a.modelMu.Lock()
+	defer a.modelMu.Unlock()
 	if sel.ProviderKind == "" {
 		switch sel.ProviderID {
 		case "openai":
@@ -367,6 +414,8 @@ func (a *App) ConfigureModel(ctx context.Context, sel ModelSelection) (ModelStat
 			a.Gateway.Unregister(oldProvider)
 		}
 		probeErr = a.Gateway.Register(ctx, adapter)
+	case ProviderChatGPT:
+		return ModelStatus{}, errors.New("use the ChatGPT sign-in flow for this provider")
 	default:
 		return ModelStatus{}, fmt.Errorf("unsupported provider kind %q", sel.ProviderKind)
 	}
@@ -408,10 +457,14 @@ func (a *App) ConfigureModel(ctx context.Context, sel ModelSelection) (ModelStat
 }
 
 func authModeFor(kind ProviderKind) domain.AuthMode {
-	if kind == ProviderLocal {
+	switch kind {
+	case ProviderLocal:
 		return domain.AuthLocalSocket
+	case ProviderChatGPT:
+		return domain.AuthSubscriptionSession
+	default:
+		return domain.AuthAPIKey
 	}
-	return domain.AuthAPIKey
 }
 
 func savedRefCredentialID(c *modelConfig) string {
@@ -454,6 +507,145 @@ func cloudBaseURL(kind ProviderKind, supplied string) (string, error) {
 		return "", errors.New("cloud providers require an https base URL")
 	}
 	return strings.TrimRight(supplied, "/"), nil
+}
+
+// StartChatGPTLogin starts the official ChatGPT OAuth PKCE flow. The browser
+// receives OpenAI's authorization page; the returned login id is polled with
+// ChatGPTLoginStatus. On success the token bundle goes to the vault and the
+// ChatGPT adapter becomes the configured model.
+func (a *App) StartChatGPTLogin(ctx context.Context, providerID domain.ProviderId, modelID domain.ModelId) (string, string, error) {
+	if providerID == "" {
+		providerID = "chatgpt"
+	}
+	if modelID == "" {
+		modelID = "gpt-5.1-codex"
+	}
+	flow, err := chatgpt.StartFlow()
+	if err != nil {
+		return "", "", err
+	}
+	var idBytes [16]byte
+	if _, err := rand.Read(idBytes[:]); err != nil {
+		flow.Close()
+		return "", "", err
+	}
+	id := hex.EncodeToString(idBytes[:])
+	login := &chatGPTLogin{
+		flow: flow, authURL: flow.URL(),
+		status: ChatGPTLoginStatus{Status: "pending", AuthURL: flow.URL()},
+	}
+	a.loginMu.Lock()
+	if a.chatgptLogins == nil {
+		a.chatgptLogins = map[string]*chatGPTLogin{}
+	}
+	a.chatgptLogins[id] = login
+	a.loginMu.Unlock()
+	if a.openBrowser != nil {
+		go a.openBrowser(flow.URL())
+	}
+	go a.completeChatGPTLogin(id, providerID, modelID)
+	return id, flow.URL(), nil
+}
+
+func (a *App) completeChatGPTLogin(id string, providerID domain.ProviderId, modelID domain.ModelId) {
+	a.loginMu.Lock()
+	login := a.chatgptLogins[id]
+	a.loginMu.Unlock()
+	if login == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	tok, err := login.flow.Wait(ctx)
+	login.flow.Close()
+	if err != nil {
+		a.setChatGPTLogin(id, ChatGPTLoginStatus{Status: "failed", AuthURL: login.authURL, Error: err.Error()})
+		return
+	}
+	raw, err := json.Marshal(tok)
+	if err != nil {
+		a.setChatGPTLogin(id, ChatGPTLoginStatus{Status: "failed", AuthURL: login.authURL, Error: "token encode failed"})
+		return
+	}
+	handle, vaultID, err := a.broker.StoreRestorable(providerID, domain.AuthSubscriptionSession, string(raw))
+	if err != nil {
+		a.setChatGPTLogin(id, ChatGPTLoginStatus{Status: "failed", AuthURL: login.authURL, Error: "could not store ChatGPT credential"})
+		return
+	}
+	adapter, err := chatgpt.New(chatgpt.Config{ProviderID: providerID, ModelID: modelID, Tokens: chatgpt.NewManager(a.broker, handle)})
+	if err != nil {
+		a.setChatGPTLogin(id, ChatGPTLoginStatus{Status: "failed", AuthURL: login.authURL, Error: err.Error()})
+		return
+	}
+	probeErr := a.Gateway.Register(ctx, adapter)
+	cfgRaw, err := json.Marshal(modelConfig{
+		ProviderKind: ProviderChatGPT, ProviderID: string(providerID), ModelID: string(modelID),
+		BaseURL: chatgpt.CodexBaseURL, AuthMode: domain.AuthSubscriptionSession,
+		CredentialID: handle.HandleID, CredentialVault: vaultID,
+	})
+	if err == nil {
+		err = a.Store.SaveSetting(context.Background(), modelConfigKey, string(cfgRaw))
+	}
+	if err != nil {
+		a.setChatGPTLogin(id, ChatGPTLoginStatus{Status: "failed", AuthURL: login.authURL, Error: "could not save model configuration"})
+		return
+	}
+	a.modelMu.Lock()
+	oldProvider := a.modelProvider
+	oldKind := a.modelKind
+	oldHas := a.hasCredential
+	a.modelAdapter = adapter
+	a.modelProvider = providerID
+	a.modelModel = modelID
+	a.modelURL = chatgpt.CodexBaseURL
+	a.modelKind = ProviderChatGPT
+	a.modelAuthMode = domain.AuthSubscriptionSession
+	a.modelHandle = handle
+	a.modelVaultID = vaultID
+	a.hasCredential = true
+	a.ModelUnavailable = probeErr
+	unregister := oldProvider != "" && oldProvider != providerID
+	a.modelMu.Unlock()
+	if unregister {
+		a.Gateway.Unregister(oldProvider)
+	} else if oldKind != ProviderChatGPT && oldHas && oldProvider != providerID {
+		_ = a.broker.Forget(oldProvider)
+	}
+	a.setChatGPTLogin(id, ChatGPTLoginStatus{Status: "completed", AuthURL: login.authURL})
+}
+
+func (a *App) setChatGPTLogin(id string, status ChatGPTLoginStatus) {
+	a.loginMu.Lock()
+	defer a.loginMu.Unlock()
+	if login, ok := a.chatgptLogins[id]; ok && login != nil {
+		login.status = status
+	}
+}
+
+// CancelChatGPTLogin aborts an in-progress sign-in and closes its callback
+// listener.
+func (a *App) CancelChatGPTLogin(id string) bool {
+	a.loginMu.Lock()
+	login, ok := a.chatgptLogins[id]
+	if ok {
+		delete(a.chatgptLogins, id)
+	}
+	a.loginMu.Unlock()
+	if ok && login != nil && login.flow != nil {
+		login.flow.Close()
+	}
+	return ok
+}
+
+// ChatGPTLoginStatus returns the current state of a sign-in attempt.
+func (a *App) ChatGPTLoginStatus(id string) (ChatGPTLoginStatus, bool) {
+	a.loginMu.Lock()
+	defer a.loginMu.Unlock()
+	login, ok := a.chatgptLogins[id]
+	if !ok || login == nil {
+		return ChatGPTLoginStatus{}, false
+	}
+	return login.status, true
 }
 
 type dispatch struct{ orch *orchestrator.Orchestrator }

@@ -41,7 +41,13 @@ that enforces it.
 - Tests: `TestPolicyExecutorGate`, `TestDriftAtReviewFailsClosed`,
   `TestInterruptionAuditMemoryGate`, `TestPolicy_TokenLifecycleProperty`.
 
-### Egress and the scrubber
+#- ChatGPT subscription sign-in uses OpenAI's official OAuth PKCE flow (no
+  passwords are requested or stored); only the OAuth token bundle is stored in
+  the OS vault through the credential broker, refreshed ahead of expiry, and
+  rotated via the same opaque handle. Cloud requests from that adapter require
+  the same per-task consent and send only the redacted extract.
+
+## Egress and the scrubber
 
 - `internal/core/context` builds the model input and, for cloud-bound calls,
   emits only a redacted extract. Passwords/secure fields, API keys, bearer
