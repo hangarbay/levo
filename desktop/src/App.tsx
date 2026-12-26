@@ -73,7 +73,10 @@ export default function App() {
       const runId = evt.payload?.run_id;
       if (RUN_REFRESH_EVENTS.has(evt.type) && runId) void refreshRun(c, runId);
       if (TASK_REFRESH_EVENTS.has(evt.type)) void refreshTasks(c);
-      if (CONSENT_REFRESH_EVENTS.has(evt.type)) void refreshConsents(c);
+      if (CONSENT_REFRESH_EVENTS.has(evt.type)) {
+        void refreshConsents(c);
+        retryPendingStartRef.current?.(c, evt);
+      }
     },
     [refreshConsents, refreshRun, refreshTasks],
   );
@@ -219,6 +222,9 @@ export default function App() {
   }, [state.model?.supports_screen]);
   const [runBusy, setRunBusy] = useState<string | null>(null);
   const pendingCloudTaskRef = useRef<{ goal: string; taskId: string } | null>(null);
+  type PendingStart = { goal: string; taskId: string; zone: RunZone; includeScreen: boolean; providerId?: string };
+  const pendingStartRef = useRef<PendingStart | null>(null);
+  const retryPendingStartRef = useRef<((c: LevoClient, evt: LevoEvent) => void) | null>(null);
 
   const runUntilPause = async (c: LevoClient, runId: string) => {
     // SkyDive-style behavior: a submitted prompt runs automatically until the
@@ -237,11 +243,13 @@ export default function App() {
     }
   };
 
-  const startRun = async (goalText: string) => {
+  const submitRun = async (goalText: string, opts?: { taskId?: string; zone?: RunZone; includeScreen?: boolean }) => {
     if (!client || !goalText.trim() || runBusy) return;
+    const zone = opts?.zone ?? runZone;
+    const wantScreen = opts?.includeScreen ?? includeScreen;
     setRunBusy("start");
-    let taskID: string | undefined;
-    if (runZone === "cloud") {
+    let taskID = opts?.taskId;
+    if (zone === "cloud" && !taskID) {
       // Per-task consent: reuse the pending task id until this cloud run
       // starts, so granting consent and clicking Run again targets the same
       // task. Nothing is sent until the user grants consent.
@@ -255,20 +263,46 @@ export default function App() {
     try {
       const res = await client.startRun({
         goal: goalText.trim(),
-        zone: runZone,
-        ...(runZone === "cloud" ? { task_id: taskID } : {}),
-        screen_frames: includeScreen,
+        zone,
+        ...(zone === "cloud" ? { task_id: taskID } : {}),
+        screen_frames: wantScreen,
       });
       pendingCloudTaskRef.current = null;
+      pendingStartRef.current = null;
       dispatch({ type: "runs/started", runId: res.run_id });
       setPrompt("");
       await refreshRun(client, res.run_id);
       await runUntilPause(client, res.run_id);
     } catch (err) {
-      dispatch({ type: "runs/commandFailed", runId: "", command: "start", error: errorMessage(err) });
+      const message = errorMessage(err);
+      if (zone === "cloud" && /consent required/i.test(message) && taskID) {
+        pendingStartRef.current = {
+          goal: goalText.trim(), taskId: taskID, zone, includeScreen: wantScreen,
+          providerId: state.model?.provider_id,
+        };
+      } else {
+        pendingCloudTaskRef.current = null;
+        pendingStartRef.current = null;
+      }
+      dispatch({ type: "runs/commandFailed", runId: "", command: "start", error: message });
     } finally {
       setRunBusy(null);
     }
+  };
+
+  const startRun = (goalText: string) => submitRun(goalText);
+
+  // After the user grants the per-task consent for the refused Cloud start,
+  // resume the exact pending submission without requiring another click.
+  retryPendingStartRef.current = (_c, evt) => {
+    const pending = pendingStartRef.current;
+    if (!pending || evt.type !== "ConsentGranted") return;
+    if (evt.payload?.task_id !== pending.taskId) return;
+    if (pending.providerId && evt.payload?.provider_id && evt.payload.provider_id !== pending.providerId) return;
+    pendingStartRef.current = null;
+    void submitRun(pending.goal, {
+      taskId: pending.taskId, zone: pending.zone, includeScreen: pending.includeScreen,
+    });
   };
 
   const stepRun = async () => {
