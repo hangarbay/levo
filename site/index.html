@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Levo — open-source desktop control, any model</title>
+<meta name="description" content="Levo is a local-first, open-source desktop control agent that works with any LLM: local runtimes, API keys, or subscriptions. Human-supervised by default.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#11111B; --surface:#1E1E2E; --raised:#313244; --border:#313244; --border2:#45475A;
+    --text:#CDD6F4; --muted:#A6ADC8; --dim:#7F849C;
+    --primary:#CBA6F7; --primary-ink:#11111B; --info:#89B4FA; --ok:#A6E3A1; --warn:#F9E2AF; --bad:#F38BA8;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;line-height:1.6;
+    background-image:radial-gradient(600px 300px at 15% -5%,rgba(203,166,247,.08),transparent),
+                     radial-gradient(500px 260px at 90% 10%,rgba(137,180,250,.06),transparent)}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+  .mono{font-family:"JetBrains Mono",monospace}
+  a{color:var(--info);text-decoration:none}
+  a:hover{text-decoration:underline}
+
+  header{position:sticky;top:0;z-index:10;backdrop-filter:blur(8px);background:rgba(17,17,27,.85);border-bottom:1px solid var(--border)}
+  nav{display:flex;align-items:center;gap:16px;height:64px}
+  .logo{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:700;font-family:"JetBrains Mono",monospace}
+  .logo .mark{width:30px;height:30px;border-radius:8px;background:var(--primary);color:var(--primary-ink);display:grid;place-items:center;font-size:15px}
+  nav .spacer{flex:1}
+  .navlink{color:var(--muted);font-size:14px}
+  .navlink:hover{color:var(--text)}
+
+  .hero{padding:88px 0 64px}
+  .pill{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;border:1px solid var(--border2);
+    background:var(--surface);color:var(--primary);font-size:12.5px;font-weight:600;font-family:"JetBrains Mono",monospace;letter-spacing:.4px}
+  h1{font-size:clamp(34px,6vw,56px);line-height:1.08;letter-spacing:-1.5px;margin:22px 0 18px;font-weight:700}
+  h1 .accent{color:var(--primary)}
+  .sub{max-width:640px;color:var(--muted);font-size:18px}
+  .cta{display:flex;gap:12px;margin-top:30px;flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;gap:8px;padding:12px 22px;border-radius:10px;font-weight:600;font-size:15px;border:1px solid transparent}
+  .btn.primary{background:var(--primary);color:var(--primary-ink)}
+  .btn.primary:hover{filter:brightness(1.08);text-decoration:none}
+  .btn.ghost{border-color:var(--border2);color:var(--text)}
+  .btn.ghost:hover{background:var(--surface);text-decoration:none}
+  .stats{display:flex;gap:12px;margin-top:36px;flex-wrap:wrap}
+  .stat{font-family:"JetBrains Mono",monospace;font-size:12.5px;color:var(--muted);border:1px solid var(--border);
+    background:var(--surface);padding:7px 12px;border-radius:8px}
+  .stat b{color:var(--ok);font-weight:600}
+
+  section{padding:56px 0}
+  h2{font-size:26px;letter-spacing:-.5px;margin-bottom:8px}
+  .kicker{font-family:"JetBrains Mono",monospace;font-size:12px;font-weight:600;letter-spacing:1.4px;color:var(--dim);text-transform:uppercase}
+  .lead{color:var(--muted);max-width:620px;margin-bottom:30px}
+
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:22px}
+  .card h3{font-size:16.5px;margin-bottom:6px;display:flex;gap:10px;align-items:center}
+  .card p{color:var(--muted);font-size:14.5px}
+  .card .ico{width:34px;height:34px;border-radius:9px;background:var(--raised);display:grid;place-items:center;font-size:15px;flex:none}
+
+  .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;counter-reset:step}
+  .step{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:22px;position:relative}
+  .step::before{counter-increment:step;content:"0" counter(step);font-family:"JetBrains Mono",monospace;color:var(--primary);font-weight:700;font-size:13px}
+  .step h3{font-size:16px;margin:8px 0 6px}
+  .step p{color:var(--muted);font-size:14.5px}
+
+  .models{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+  .model{border:1px solid var(--border);border-radius:12px;padding:20px;background:var(--surface)}
+  .model .tag{font-family:"JetBrains Mono",monospace;font-size:11px;font-weight:600;letter-spacing:.6px;padding:4px 10px;border-radius:999px;display:inline-block;margin-bottom:10px}
+  .tag.local{background:rgba(166,227,161,.14);color:var(--ok)}
+  .tag.api{background:rgba(137,180,250,.14);color:var(--info)}
+  .tag.sub{background:rgba(249,226,175,.14);color:var(--warn)}
+  .model p{color:var(--muted);font-size:14px}
+  .model b{color:var(--text)}
+
+  .status{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:28px}
+  .status p{color:var(--muted);max-width:700px}
+  .links{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
+  .chip{font-family:"JetBrains Mono",monospace;font-size:12.5px;border:1px solid var(--border2);border-radius:8px;padding:8px 12px;color:var(--text)}
+  .chip:hover{background:var(--raised);text-decoration:none}
+
+  footer{border-top:1px solid var(--border);padding:28px 0 40px;color:var(--dim);font-size:13px}
+  footer .wrap{display:flex;gap:14px;flex-wrap:wrap;justify-content:space-between}
+  code{font-family:"JetBrains Mono",monospace;font-size:.92em;background:var(--raised);padding:2px 6px;border-radius:6px}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap"><nav>
+    <a class="logo" href="#"><span class="mark">▲</span>Levo</a>
+    <span class="spacer"></span>
+    <a class="navlink" href="#features">Features</a>
+    <a class="navlink" href="#models">Any model</a>
+    <a class="navlink" href="#status">Status</a>
+    <a class="btn ghost" style="padding:8px 16px;font-size:13.5px" href="https://github.com/hangarbay/levo">GitHub ↗</a>
+  </nav></div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <span class="pill">▲ Open source · Apache-2.0 · design-first</span>
+    <h1>Your computer, with a copilot<br>that can actually use it.<br><span class="accent">Any model.</span></h1>
+    <p class="sub">Levo sees the screen, moves the cursor, and completes multi-step tasks across
+    native apps — supervised by you at every consequential step. Bring your own model:
+    a local runtime, an API key, or a subscription you already pay for.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/hangarbay/levo">View on GitHub ↗</a>
+      <a class="btn ghost" href="#status">Read the design contracts</a>
+    </div>
+    <div class="stats">
+      <span class="stat"><b>29</b> ascii contracts · validated</span>
+      <span class="stat"><b>320</b> normative requirements mapped to tests</span>
+      <span class="stat">Go implementation target</span>
+      <span class="stat">local-first · fail closed</span>
+    </div>
+  </div>
+
+  <section id="features"><div class="wrap">
+    <div class="kicker">Why Levo</div>
+    <h2>Desktop control you can trust</h2>
+    <p class="lead">Every behavior below is specified as a reviewable contract before a line of Go exists.</p>
+    <div class="grid">
+      <div class="card"><h3><span class="ico">⇄</span>Bring your own model</h3>
+        <p>Ollama, llama.cpp, vLLM, LM Studio, or any OpenAI-compatible endpoint. Cloud via API key — or a subscription you already pay for, using official sign-in only.</p></div>
+      <div class="card"><h3><span class="ico">◎</span>Watch every action</h3>
+        <p>A live action timeline and on-screen overlays show exactly what the agent is doing. Inspection captures give it high-res context on demand.</p></div>
+      <div class="card"><h3><span class="ico">🔒</span>Approvals you can audit</h3>
+        <p>Single-use approval tokens bound to the exact action, target, and observed state. Re-checked before acting; drift fails closed.</p></div>
+      <div class="card"><h3><span class="ico">✋</span>You stay in control</h3>
+        <p>Esc pauses, ⌘. stops, grabbing the mouse takes over instantly. Held input suppresses the agent; release never silently resumes.</p></div>
+      <div class="card"><h3><span class="ico">🛡</span>Privacy by default</h3>
+        <p>Local-first routing, per-task cloud consent, and an egress scrubber that redacts passwords and secrets before anything leaves the device.</p></div>
+      <div class="card"><h3><span class="ico">⛽</span>Bounded runs</h3>
+        <p>Every run has step, time, cost, and retry budgets; every step is checkpointed. Recovery verifies state instead of replaying blind.</p></div>
+    </div>
+  </div></section>
+
+  <section id="models"><div class="wrap">
+    <div class="kicker">Model-agnostic</div>
+    <h2>Any LLM, three ways to connect</h2>
+    <p class="lead">One normalized model contract. The gateway routes, probes capabilities, and never escalates from local to cloud without your per-task consent.</p>
+    <div class="models">
+      <div class="model"><span class="tag local">LOCAL RUNTIME</span>
+        <p><b>Ollama · llama.cpp · vLLM · LM Studio</b><br>Zero token cost, fully offline, nothing leaves the machine.</p></div>
+      <div class="model"><span class="tag api">API KEY</span>
+        <p><b>OpenAI · Anthropic · Google · OpenRouter</b><br>Frontier quality, keys in the OS keychain, pay per token.</p></div>
+      <div class="model"><span class="tag sub">SUBSCRIPTION</span>
+        <p><b>Official sign-in only</b><br>Plans that expose a supported surface (OAuth, CLI, or plan-included API). No passwords, no scraping.</p></div>
+    </div>
+  </div></section>
+
+  <section><div class="wrap">
+    <div class="kicker">How it works</div>
+    <h2>Observe → plan → approve → act</h2>
+    <div class="steps" style="margin-top:26px">
+      <div class="step"><h3>Say what you need</h3>
+        <p>Type or speak a goal. Levo observes the screen and accessibility tree, keeps raw data on-device, and builds a context pack.</p></div>
+      <div class="step"><h3>The model proposes</h3>
+        <p>Your chosen model returns actions over one normalized contract. Local runtimes stay local; cloud needs explicit per-task consent.</p></div>
+      <div class="step"><h3>You approve, or take over</h3>
+        <p>Sensitive steps pause for review showing the full content. Ordinary edits run under your preauthorization. Hand off any step you'd rather do yourself.</p></div>
+      <div class="step"><h3>Levo acts — visibly</h3>
+        <p>Actions execute through scoped OS drivers, are checkpointed, and are verified afterwards. Everything lands in a local audit log you control.</p></div>
+    </div>
+  </div></section>
+
+  <section id="status"><div class="wrap">
+    <div class="kicker">Status</div>
+    <h2>Design-first, by choice</h2>
+    <div class="status" style="margin-top:22px">
+      <p>Levo is specified, not shipped. The complete behavior lives as ASCII-lang contracts —
+      the authoritative source that any implementation must satisfy. Diagrams, parity tracking
+      against the desktop-control category, and the derived test inventory are in the repo.
+      Implementation target: <code>Go 1.24+</code>.</p>
+      <div class="links">
+        <a class="chip" href="https://github.com/hangarbay/levo/tree/main/ascii">ascii/ contracts</a>
+        <a class="chip" href="https://github.com/hangarbay/levo/blob/main/docs/parity-matrix.md">parity matrix</a>
+        <a class="chip" href="https://github.com/hangarbay/levo/blob/main/docs/test-matrix.md">test matrix (320)</a>
+        <a class="chip" href="https://github.com/hangarbay/levo/blob/main/docs/levo-system-design.excalidraw">system diagrams</a>
+      </div>
+    </div>
+  </div></section>
+</main>
+
+<footer><div class="wrap">
+  <span>▲ Levo — open-source desktop control, any model</span>
+  <span>Apache-2.0 · design-first · not production-ready yet</span>
+</div></footer>
+</body>
+</html>
