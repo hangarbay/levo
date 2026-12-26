@@ -3,6 +3,13 @@ VERSION ?= 0.1.0
 TAG := v$(VERSION)
 DIST := dist
 
+# Match cgo objects and the Go linker's minimum macOS version so ld does not
+# warn that objects were built for a newer macOS than the binary links for.
+ifeq ($(shell uname -s),Darwin)
+MACOSX_DEPLOYMENT_TARGET ?= 13.0
+DESKTOP_ENV = MACOSX_DEPLOYMENT_TARGET=$(MACOSX_DEPLOYMENT_TARGET) CGO_CFLAGS="-mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET)" CGO_LDFLAGS="-mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET)"
+endif
+
 .PHONY: all build run test integTest check validate vet fmt fmt-check release dist publish snapshot install site site-build clean
 
 all: build
@@ -16,7 +23,7 @@ build: | bin
 	cd desktop && ([ -d node_modules ] || npm ci) && npm run build
 	rm -rf internal/surfaces/desktopui/dist
 	cp -R desktop/dist internal/surfaces/desktopui/dist
-	CGO_ENABLED=1 go build -tags "production desktop" -o $(BINARY) ./cmd/levo
+	$(DESKTOP_ENV) CGO_ENABLED=1 go build -tags "production desktop" -o $(BINARY) ./cmd/levo
 
 run: build
 	./$(BINARY)

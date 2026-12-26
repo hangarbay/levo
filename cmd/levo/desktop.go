@@ -76,9 +76,6 @@ func desktop(args []string) error {
 		return err
 	}
 	defer a.Store.Close()
-	if a.ModelUnavailable != nil {
-		fmt.Fprintf(os.Stderr, "warning: no model reachable at %s (%v); runs cannot step until it is started\n", *modelURL, a.ModelUnavailable)
-	}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return err
