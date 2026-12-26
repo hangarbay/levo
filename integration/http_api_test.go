@@ -155,3 +155,154 @@ func TestLocalAPIGate(t *testing.T) {
 		t.Fatalf("cancelled view = %v", view)
 	}
 }
+
+// TestSurfaceLedgerGate covers the desktop-surface ledgers over the live API:
+// task queue states, the review countdown and budget line, the memory store
+// with scope and origin task, and per-task consent grant/revoke.
+func TestSurfaceLedgerGate(t *testing.T) {
+	ctx := context.Background()
+	model := newModelServer(t, editPlan, emptyPlan)
+	drv := fakedriver.New()
+	a, err := app.New(ctx, app.Config{
+		StorePath:  testkit.TempSQLitePath(t),
+		Driver:     drv,
+		ModelURL:   model.URL(),
+		ProviderID: "ollama",
+		ModelID:    "llama3",
+		Now:        time.Now,
+	})
+	if err != nil {
+		t.Fatalf("app.New: %v", err)
+	}
+	defer a.Store.Close()
+	srv, err := httpapi.New(a, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Start a run with a task id: the task appears Active in the queue.
+	code, started := apiCall(t, "POST", ts.URL+"/api/runs", "test-token",
+		map[string]any{"goal": "ledger task", "task_id": "task-ledger"})
+	if code != 200 {
+		t.Fatalf("start = %d %v", code, started)
+	}
+	runURL := ts.URL + "/api/runs/" + started["run_id"].(string)
+	code, tasks := apiCall(t, "GET", ts.URL+"/api/tasks", "test-token", nil)
+	if code != 200 {
+		t.Fatalf("tasks = %d %v", code, tasks)
+	}
+	list, _ := tasks["tasks"].([]any)
+	if len(list) != 1 {
+		t.Fatalf("tasks = %v, want one task", tasks)
+	}
+	entry, _ := list[0].(map[string]any)
+	if entry["id"] != "task-ledger" || entry["state"] != "Active" || entry["goal"] != "ledger task" {
+		t.Fatalf("task entry = %v", entry)
+	}
+
+	// Step to a pending review: the run view carries the countdown and budget.
+	drv.PushObservation(drvObs("screen-1", "ax-1", time.Now().Unix()))
+	code, _ = apiCall(t, "POST", runURL+"/step", "test-token", nil)
+	if code != 200 {
+		t.Fatalf("step = %d", code)
+	}
+	code, view := apiCall(t, "GET", runURL, "test-token", nil)
+	if code != 200 || view["state"] != "AwaitingReview" {
+		t.Fatalf("run view = %d %v", code, view)
+	}
+	review, _ := view["review"].(map[string]any)
+	if review == nil || review["expires_at"].(float64) <= 0 {
+		t.Fatalf("review missing expiry: %v", review)
+	}
+	if review["content"] != "4820" {
+		t.Fatalf("review content = %v, want full content", review["content"])
+	}
+	if now, ok := view["now"].(float64); !ok || now <= 0 {
+		t.Fatalf("run view missing server now: %v", view)
+	}
+	budget, _ := view["budget"].(map[string]any)
+	if budget == nil || budget["max_steps"].(float64) <= 0 || budget["steps"].(float64) < 1 {
+		t.Fatalf("budget line missing: %v", view["budget"])
+	}
+
+	// Memory: the user writes Task- and User-scope entries; the ledger shows
+	// scope and origin task; delete and export work.
+	code, _ = apiCall(t, "POST", ts.URL+"/api/memory", "test-token",
+		map[string]any{"key": "sheet", "scope": "Task", "task_id": "task-ledger", "value": "expense data"})
+	if code != 200 {
+		t.Fatalf("memory task write = %d", code)
+	}
+	code, _ = apiCall(t, "POST", ts.URL+"/api/memory", "test-token",
+		map[string]any{"key": "tone", "scope": "User", "value": "terse"})
+	if code != 200 {
+		t.Fatalf("memory user write = %d", code)
+	}
+	code, mem := apiCall(t, "GET", ts.URL+"/api/memory", "test-token", nil)
+	if code != 200 {
+		t.Fatalf("memory list = %d %v", code, mem)
+	}
+	entries, _ := mem["entries"].([]any)
+	if len(entries) != 2 {
+		t.Fatalf("memory entries = %v, want 2", entries)
+	}
+	var sawTask, sawUser bool
+	for _, e := range entries {
+		m := e.(map[string]any)
+		switch m["scope"] {
+		case "Task":
+			if m["task_id"] != "task-ledger" || m["key"] != "sheet" {
+				t.Fatalf("task entry = %v", m)
+			}
+			sawTask = true
+		case "User":
+			if m["task_id"] != nil && m["task_id"] != "" {
+				t.Fatalf("user entry carries a task: %v", m)
+			}
+			sawUser = true
+		}
+	}
+	if !sawTask || !sawUser {
+		t.Fatalf("memory entries missing a scope: %v", entries)
+	}
+	code, _ = apiCall(t, "DELETE", ts.URL+"/api/memory?scope=User&key=tone", "test-token", nil)
+	if code != 200 {
+		t.Fatalf("memory delete = %d", code)
+	}
+	code, mem = apiCall(t, "GET", ts.URL+"/api/memory/export", "test-token", nil)
+	if code != 200 || len(mem["entries"].([]any)) != 1 {
+		t.Fatalf("memory export = %d %v", code, mem)
+	}
+
+	// Consents: grant for the task, list, then per-task revoke.
+	code, _ = apiCall(t, "POST", ts.URL+"/api/consents/grant", "test-token",
+		map[string]any{"task_id": "task-ledger", "provider_id": "openai", "scopes": []string{"RedactedContext"}})
+	if code != 200 {
+		t.Fatalf("consent grant = %d", code)
+	}
+	code, consents := apiCall(t, "GET", ts.URL+"/api/consents", "test-token", nil)
+	if code != 200 {
+		t.Fatalf("consents = %d %v", code, consents)
+	}
+	entries, _ = consents["consents"].([]any)
+	if len(entries) != 1 || entries[0].(map[string]any)["task_id"] != "task-ledger" {
+		t.Fatalf("consents = %v", consents)
+	}
+	code, _ = apiCall(t, "POST", ts.URL+"/api/consents/revoke", "test-token",
+		map[string]any{"task_id": "task-ledger", "provider_id": "openai"})
+	if code != 200 {
+		t.Fatalf("consent revoke = %d", code)
+	}
+	if code, consents := apiCall(t, "GET", ts.URL+"/api/consents", "test-token", nil); len(consents["consents"].([]any)) != 0 {
+		t.Fatalf("consents after revoke = %d %v", code, consents)
+	}
+
+	// Cancelling the run cancels the task in the queue.
+	if code, _ := apiCall(t, "POST", runURL+"/cancel", "test-token", nil); code != 200 {
+		t.Fatalf("cancel = %d", code)
+	}
+	if code, tasks := apiCall(t, "GET", ts.URL+"/api/tasks", "test-token", nil); code != 200 || tasks["tasks"].([]any)[0].(map[string]any)["state"] != "Cancelled" {
+		t.Fatalf("tasks after cancel = %v", tasks)
+	}
+}

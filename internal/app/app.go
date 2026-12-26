@@ -14,6 +14,7 @@ import (
 	"github.com/hangarbay/levo/internal/core/orchestrator"
 	"github.com/hangarbay/levo/internal/core/policy"
 	"github.com/hangarbay/levo/internal/core/runcontrol"
+	"github.com/hangarbay/levo/internal/core/tasks"
 	"github.com/hangarbay/levo/internal/core/voice"
 	"github.com/hangarbay/levo/internal/domain"
 	"github.com/hangarbay/levo/internal/model/adapters/local"
@@ -22,6 +23,7 @@ import (
 	"github.com/hangarbay/levo/internal/platform/driver"
 	"github.com/hangarbay/levo/internal/storage/audit"
 	"github.com/hangarbay/levo/internal/storage/consent"
+	memstore "github.com/hangarbay/levo/internal/storage/memory"
 	"github.com/hangarbay/levo/internal/storage/store"
 )
 
@@ -49,6 +51,9 @@ type App struct {
 	Orchestrator *orchestrator.Orchestrator
 	Audit        *audit.Log
 	Voice        *voice.Channel
+	Tasks        *tasks.Queue
+	Memory       *memstore.Store
+	Now          func() int64
 }
 
 type clock struct{ now func() time.Time }
@@ -117,6 +122,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	return &App{
 		Store: st, Bus: bus, Control: ctl, Policy: pol, Executor: ex, Driver: cfg.Driver,
 		Consent: consents, Gateway: gw, Runner: runner, Orchestrator: orch, Audit: alog, Voice: voiceCh,
+		Tasks: tasks.New(), Memory: memstore.New(unix), Now: unix,
 	}, nil
 }
 

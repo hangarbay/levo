@@ -319,6 +319,43 @@ func (c *Controller) PauseReason(id domain.RunId) (*domain.PauseReason, error) {
 	return &reason, nil
 }
 
+// RunSnapshot is a point-in-time view of a run for surfaces.
+type RunSnapshot struct {
+	State          domain.RunState
+	Reason         *domain.PauseReason
+	Budget         domain.RunBudget
+	Usage          domain.Usage
+	Steps          int
+	Retries        int
+	ElapsedSeconds int64
+	ExceededLimit  string
+}
+
+// Snapshot returns the run's state, budget, usage, and elapsed time so
+// surfaces can render the budget line without touching controller internals.
+func (c *Controller) Snapshot(id domain.RunId) (RunSnapshot, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r, ok := c.runs[id]
+	if !ok {
+		return RunSnapshot{}, ErrUnknownRun
+	}
+	out := RunSnapshot{
+		State:          r.state,
+		Budget:         r.budget,
+		Usage:          r.usage,
+		Steps:          r.steps,
+		Retries:        r.retries,
+		ElapsedSeconds: int64(c.clock.Now().Sub(r.startedAt).Seconds()),
+		ExceededLimit:  r.exceeded,
+	}
+	if r.reason != nil {
+		reason := *r.reason
+		out.Reason = &reason
+	}
+	return out, nil
+}
+
 // Budget returns the run's current budget (after any adjustments).
 func (c *Controller) Budget(id domain.RunId) (domain.RunBudget, error) {
 	c.mu.Lock()

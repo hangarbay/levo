@@ -195,3 +195,32 @@ func (s *Store) ExpireTask(taskID domain.TaskId) int {
 func (s *Store) Export(callerTask domain.TaskId) []domain.MemoryEntry {
 	return s.List(callerTask)
 }
+
+// ListAll returns every entry in every scope for the user-facing memory
+// surface: the user may inspect, edit, delete, and export anything, with each
+// entry's scope and origin task visible.
+func (s *Store) ListAll() []domain.MemoryEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]domain.MemoryEntry, 0, len(s.entries))
+	for _, e := range s.entries {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Scope != out[j].Scope {
+			return out[i].Scope < out[j].Scope
+		}
+		if out[i].Key != out[j].Key {
+			return out[i].Key < out[j].Key
+		}
+		a, b := "", ""
+		if out[i].TaskID != nil {
+			a = string(*out[i].TaskID)
+		}
+		if out[j].TaskID != nil {
+			b = string(*out[j].TaskID)
+		}
+		return a < b
+	})
+	return out
+}

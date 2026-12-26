@@ -190,6 +190,7 @@ by delivery phase:
 | `TestOverlayGate` | Ephemeral annotations, user ink as a pending steer note, and no execution from ink |
 | `TestCLIInteractiveApproval`, `TestCLINonInteractiveFailsClosed`, `TestDriftAtReviewFailsClosed`, `TestInterruptionAuditMemoryGate` | Agent loop + CLI: model proposes an edit, human approves with full content, executor acts once, audit trail TaskStarted/ApprovalRequested/TokenConsumed/RunEnded; non-interactive fails closed; drift at review fails closed; held input pauses + invalidates; audit delete-at-task-end wins; persistent memory continuity/isolation |
 | `TestLocalAPIGate` | Wired app behind token-protected HTTP API: start, step, full review content, approve, execute once, complete, cancel; unauthenticated calls refused; embedded local UI served |
+| `TestSurfaceLedgerGate` | Desktop-surface ledgers over the live API: task queue states (start enqueues and activates, cancel cancels), review countdown (`expires_at` + server `now`) and budget line, memory store with scope and origin task plus delete/export, and per-task consent grant/list/revoke |
 | `TestFailureInjectionGate` | Provider timeout fails closed with `ErrProviderUnavailable` and no action; permission revoked mid-run returns `ErrPermissionMissing`, suppresses injection, and recovers after re-grant; credential broker propagates vault store/load/delete failures without issuing handles or retaining/echoing secrets. Paired with the scrubber fuzz target (`FuzzScrub`) and the randomized token lifecycle property test (`TestPolicy_TokenLifecycleProperty`) |
 
 ## Testing strategy
@@ -222,3 +223,16 @@ by delivery phase:
 | Subscription plans unsupported | Eligibility probe; hidden provider; never scraped |
 | Approval UX fatigue | Intent-aware policy + preauthorization so ordinary edits flow |
 | Scope creep into desktop polish | CLI proves the loop first; desktop is a surface over IPC |
+
+## Phase 7 — Desktop shell (follow-up, delivered)
+
+The `desktop/` React + TypeScript + Vite shell implements the desktop surface of
+`ascii/surfaces/desktop-app.ascii` over the token-protected local JSON API and
+SSE stream: the full-content review card (header → recipients → subject →
+attachments → body → buttons, Enter approves, Esc denies), review countdown and
+two-step Renew with distinct stale/expired/paused states, the run-budget line,
+event timeline, task queue with manual activation, memory inspection/edit/
+delete/export with scope and origin task, per-task consent ledger, and the
+cloud-consent request card naming what leaves and to which provider. A reducer
+store and typed API client are unit-tested with vitest and component tests; a
+Tauri wrapper wraps the same build for the native window.

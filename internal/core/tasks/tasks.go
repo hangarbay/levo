@@ -194,3 +194,22 @@ func (q *Queue) All() []domain.TaskId {
 	defer q.mu.Unlock()
 	return append([]domain.TaskId(nil), q.order...)
 }
+
+// TaskInfo is a read-only view of a queued task for surfaces.
+type TaskInfo struct {
+	ID    domain.TaskId
+	Goal  string
+	State domain.TaskState
+}
+
+// Entries returns every task in queue order with its goal and state.
+func (q *Queue) Entries() []TaskInfo {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	out := make([]TaskInfo, 0, len(q.order))
+	for _, id := range q.order {
+		t := q.tasks[id]
+		out = append(out, TaskInfo{ID: t.id, Goal: t.goal, State: t.state})
+	}
+	return out
+}

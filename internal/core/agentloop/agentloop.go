@@ -154,6 +154,18 @@ func (r *Runner) PendingReview(runID domain.RunId) (domain.Action, bool) {
 	return st.pending.action, true
 }
 
+// PendingReviewDetail returns the pending review's token handle and action,
+// for surfaces that render review metadata such as the expiry countdown.
+func (r *Runner) PendingReviewDetail(runID domain.RunId) (domain.TokenHandle, domain.Action, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st, ok := r.runs[runID]
+	if !ok || st.pending == nil {
+		return "", domain.Action{}, false
+	}
+	return st.pending.handle, st.pending.action, true
+}
+
 func (r *Runner) emit(typ domain.RunEventType, payload map[string]string) {
 	if r.deps.Bus == nil {
 		return

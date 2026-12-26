@@ -6,6 +6,7 @@ package consent
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"sync"
 
@@ -166,4 +167,27 @@ func (s *Store) ExpireTask(taskID domain.TaskId) int {
 	delete(s.byTask, taskID)
 	s.ended[taskID] = true
 	return n
+}
+
+// List returns every active consent across tasks in stable task/provider
+// order, for the user-facing consent ledger.
+func (s *Store) List() []domain.Consent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []domain.Consent
+	for taskID, m := range s.byTask {
+		if s.ended[taskID] {
+			continue
+		}
+		for _, c := range m {
+			out = append(out, cloneConsent(c))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TaskID != out[j].TaskID {
+			return out[i].TaskID < out[j].TaskID
+		}
+		return out[i].ProviderID < out[j].ProviderID
+	})
+	return out
 }

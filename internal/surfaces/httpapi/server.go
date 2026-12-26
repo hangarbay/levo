@@ -41,6 +41,15 @@ func New(a *app.App, token string) (*Server, error) {
 	mux.HandleFunc("POST /api/runs/{id}/cancel", s.auth(s.handleCancel))
 	mux.HandleFunc("POST /api/runs/{id}/steer", s.auth(s.handleSteer))
 	mux.HandleFunc("GET /api/events", s.auth(s.handleEvents))
+	mux.HandleFunc("GET /api/tasks", s.auth(s.handleTasks))
+	mux.HandleFunc("POST /api/tasks/{id}/activate", s.auth(s.handleTaskActivate))
+	mux.HandleFunc("GET /api/memory", s.auth(s.handleMemoryList))
+	mux.HandleFunc("POST /api/memory", s.auth(s.handleMemoryWrite))
+	mux.HandleFunc("DELETE /api/memory", s.auth(s.handleMemoryDelete))
+	mux.HandleFunc("GET /api/memory/export", s.auth(s.handleMemoryExport))
+	mux.HandleFunc("GET /api/consents", s.auth(s.handleConsents))
+	mux.HandleFunc("POST /api/consents/grant", s.auth(s.handleConsentGrant))
+	mux.HandleFunc("POST /api/consents/revoke", s.auth(s.handleConsentRevoke))
 	s.mux = mux
 	return s, nil
 }
@@ -107,6 +116,11 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 	if req.TaskID != "" {
 		t := domain.TaskId(req.TaskID)
 		cmd.TaskID = &t
+		// Mirror the task in the user-ordered queue (Active when free). Queue
+		// errors never block starting the run itself.
+		if _, qerr := s.app.Tasks.Enqueue(t, req.Goal); qerr == nil {
+			_, _ = s.app.Tasks.Activate(t)
+		}
 	}
 	id, err := s.app.Orchestrator.Start(r.Context(), cmd)
 	if err != nil {
@@ -124,6 +138,7 @@ type reviewView struct {
 	ElementID string            `json:"element_id,omitempty"`
 	Arguments map[string]string `json:"arguments"`
 	Content   string            `json:"content"`
+	ExpiresAt int64             `json:"expires_at,omitempty"`
 }
 
 func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
@@ -133,7 +148,16 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown run"})
 		return
 	}
-	resp := map[string]any{"run_id": string(id), "state": string(state)}
+	resp := map[string]any{"run_id": string(id), "state": string(state), "now": s.app.Now()}
+	if snap, serr := s.app.Control.Snapshot(id); serr == nil {
+		resp["budget"] = map[string]any{
+			"steps": snap.Steps, "max_steps": snap.Budget.MaxSteps,
+			"retries": snap.Retries, "max_retries": snap.Budget.MaxRetries,
+			"cost_milli": snap.Usage.CostMilli, "cost_limit_milli": snap.Budget.CostMilli,
+			"elapsed_seconds": snap.ElapsedSeconds, "wall_clock_seconds": snap.Budget.WallClockSeconds,
+			"exceeded_limit": snap.ExceededLimit,
+		}
+	}
 	if action, ok := s.app.Runner.PendingReview(id); ok {
 		view := reviewView{ActionID: string(action.ActionID), Kind: string(action.Kind), Class: string(action.Class), App: action.Target.App, Arguments: action.Arguments}
 		if action.Target.ElementID != nil {
@@ -141,6 +165,11 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		}
 		if action.ProposedContent != nil {
 			view.Content = *action.ProposedContent // full content, never truncated
+		}
+		if handle, _, ok := s.app.Runner.PendingReviewDetail(id); ok {
+			if exp, expErr := s.app.Policy.TokenExpiry(r.Context(), handle); expErr == nil {
+				view.ExpiresAt = exp
+			}
 		}
 		resp["review"] = view
 	}
@@ -159,6 +188,7 @@ func (s *Server) handleStep(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
+		s.completeTask(id, domain.OutcomeExecuted)
 	}
 	writeJSON(w, http.StatusOK, stepJSON(res))
 }
@@ -232,6 +262,7 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
+	s.completeTask(id, domain.OutcomeDenied)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
 }
 

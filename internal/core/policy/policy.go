@@ -740,3 +740,15 @@ func (p *Policy) TokenState(ctx context.Context, handle domain.TokenHandle) (dom
 	}
 	return t.State, nil
 }
+
+// TokenExpiry returns a token's expiry (unix seconds) so surfaces can render
+// the pending-review countdown.
+func (p *Policy) TokenExpiry(ctx context.Context, handle domain.TokenHandle) (int64, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	t, err := p.load(ctx, handle)
+	if err != nil {
+		return 0, err
+	}
+	return t.ExpiresAt, nil
+}
