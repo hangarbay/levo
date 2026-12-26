@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/hangarbay/levo/internal/app"
@@ -39,9 +40,25 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "-h", "--help", "help":
+			fmt.Printf("levo %s - no arguments opens the desktop app; subcommands: serve, version\n", version)
+			return
+		default:
+			if strings.HasPrefix(os.Args[1], "-") {
+				if err := desktop(os.Args[1:]); err != nil {
+					fmt.Fprintln(os.Stderr, "levo:", err)
+					os.Exit(1)
+				}
+				return
+			}
+			fmt.Printf("levo %s - unknown command %q; no arguments opens the desktop app\n", version, os.Args[1])
+			os.Exit(2)
 		}
 	}
-	fmt.Printf("levo %s - commands: version, serve, desktop\n", version)
+	if err := desktop(nil); err != nil {
+		fmt.Fprintln(os.Stderr, "levo:", err)
+		os.Exit(1)
+	}
 }
 
 func serve(args []string) error {
