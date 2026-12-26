@@ -43,3 +43,22 @@ jobs:
         run: go build ./...
       - name: go vet
         run: go vet ./...
+
+  desktop:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: npm ci
+        run: npm ci
+      - name: unit tests
+        run: npm test
+      - name: build
+        run: npm run build

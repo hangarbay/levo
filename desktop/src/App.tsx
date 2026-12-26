@@ -1,0 +1,375 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { errorMessage, LevoClient } from "./api";
+import type { LevoEvent } from "./api";
+import { AppShell } from "./components/AppShell";
+import { BudgetLine } from "./components/BudgetLine";
+import { ConnectionBar } from "./components/ConnectionBar";
+import { ConsentLedger } from "./components/ConsentLedger";
+import { MemoryPanel } from "./components/MemoryPanel";
+import { ReviewCard } from "./components/ReviewCard";
+import { TaskList } from "./components/TaskList";
+import { Timeline } from "./components/Timeline";
+import { createInitialState, runBadgeLabel, storeReducer } from "./store";
+
+/** Server event types that should trigger a fresh run fetch. */
+const RUN_REFRESH_EVENTS = new Set([
+  "TaskStarted",
+  "ApprovalRequested",
+  "ApprovalGranted",
+  "ApprovalDenied",
+  "ApprovalExpired",
+  "BudgetHit",
+  "RunEnded",
+  "RunCancelled",
+  "Interrupted",
+  "ProviderFailed",
+]);
+
+const TASK_REFRESH_EVENTS = new Set(["TaskStarted", "RunEnded", "RunCancelled"]);
+const CONSENT_REFRESH_EVENTS = new Set(["ConsentRequested", "ConsentGranted", "ConsentRevoked"]);
+
+export default function App() {
+  const [state, dispatch] = useReducer(storeReducer, undefined, () => createInitialState());
+  const [client, setClient] = useState<LevoClient | null>(null);
+  const clientRef = useRef<LevoClient | null>(null);
+
+  const refreshRun = useCallback(async (c: LevoClient, runId: string) => {
+    try {
+      const run = await c.getRun(runId);
+      dispatch({ type: "runs/fetched", run, receivedAt: Date.now() });
+    } catch (err) {
+      dispatch({ type: "runs/stepFailed", runId, error: errorMessage(err) });
+    }
+  }, []);
+
+  const refreshTasks = useCallback(async (c: LevoClient) => {
+    try {
+      const tasks = await c.getTasks();
+      dispatch({ type: "tasks/fetched", tasks });
+    } catch (err) {
+      dispatch({ type: "tasks/failed", error: errorMessage(err) });
+    }
+  }, []);
+
+  const refreshConsents = useCallback(async (c: LevoClient) => {
+    try {
+      const consents = await c.getConsents();
+      dispatch({ type: "consents/fetched", consents });
+    } catch (err) {
+      dispatch({ type: "consents/failed", error: errorMessage(err) });
+    }
+  }, []);
+
+  const handleEvent = useCallback(
+    (c: LevoClient, evt: LevoEvent) => {
+      dispatch({ type: "events/received", events: [evt] });
+      const runId = evt.payload?.run_id;
+      if (RUN_REFRESH_EVENTS.has(evt.type) && runId) void refreshRun(c, runId);
+      if (TASK_REFRESH_EVENTS.has(evt.type)) void refreshTasks(c);
+      if (CONSENT_REFRESH_EVENTS.has(evt.type)) void refreshConsents(c);
+    },
+    [refreshConsents, refreshRun, refreshTasks],
+  );
+
+  // Clock ticks keep the review countdown drift-corrected against the server.
+  useEffect(() => {
+    dispatch({ type: "clock/tick", nowMs: Date.now() });
+    const interval = window.setInterval(() => {
+      dispatch({ type: "clock/tick", nowMs: Date.now() });
+    }, 250);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  const handleConnect = useCallback(
+    async (baseUrl: string, token: string) => {
+      clientRef.current?.disconnectEvents();
+      let next!: LevoClient;
+      next = new LevoClient({
+        baseUrl,
+        token,
+        onEvent: (evt) => handleEvent(next, evt),
+        onConnection: (status) => {
+          dispatch({
+            type: "connection/set",
+            status: status === "open" ? "connected" : status === "reconnecting" ? "reconnecting" : "connecting",
+          });
+        },
+      });
+      clientRef.current = next;
+      setClient(next);
+      dispatch({ type: "connection/set", baseUrl, token, status: "connecting" });
+      try {
+        // Validate the connection with a task fetch before opening the stream.
+        const tasks = await next.getTasks();
+        dispatch({ type: "tasks/fetched", tasks });
+      } catch (err) {
+        next.disconnectEvents();
+        setClient(null);
+        dispatch({ type: "connection/set", status: "error", error: errorMessage(err) });
+        return;
+      }
+      // Memory and consent panels are best-effort so a partially available
+      // server still yields a usable shell; errors render inside each panel.
+      const [memoryRes, consentsRes] = await Promise.allSettled([
+        next.getMemory(),
+        next.getConsents(),
+      ]);
+      if (memoryRes.status === "fulfilled") {
+        dispatch({ type: "memory/fetched", entries: memoryRes.value });
+      } else {
+        dispatch({ type: "memory/failed", error: errorMessage(memoryRes.reason) });
+      }
+      if (consentsRes.status === "fulfilled") {
+        dispatch({ type: "consents/fetched", consents: consentsRes.value });
+      } else {
+        dispatch({ type: "consents/failed", error: errorMessage(consentsRes.reason) });
+      }
+      next.connectEvents();
+      dispatch({ type: "connection/set", status: "connected" });
+    },
+    [handleEvent],
+  );
+
+  const handleDisconnect = useCallback(() => {
+    clientRef.current?.disconnectEvents();
+    clientRef.current = null;
+    setClient(null);
+    dispatch({ type: "connection/set", status: "disconnected" });
+  }, []);
+
+  // ---- run controls (start / step / steer) -------------------------------
+
+  const [goal, setGoal] = useState("");
+  const [steerNote, setSteerNote] = useState("");
+  const [runBusy, setRunBusy] = useState<string | null>(null);
+
+  const startRun = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!client || !goal.trim() || runBusy) return;
+    setRunBusy("start");
+    try {
+      const res = await client.startRun({ goal: goal.trim() });
+      dispatch({ type: "runs/started", runId: res.run_id });
+      setGoal("");
+      await refreshRun(client, res.run_id);
+    } catch (err) {
+      dispatch({ type: "runs/commandFailed", runId: "", command: "start", error: errorMessage(err) });
+    } finally {
+      setRunBusy(null);
+    }
+  };
+
+  const stepRun = async () => {
+    if (!client || !state.activeRunId || runBusy) return;
+    const runId = state.activeRunId;
+    setRunBusy("step");
+    try {
+      const result = await client.stepRun(runId);
+      dispatch({ type: "runs/stepSucceeded", runId, result });
+      await refreshRun(client, runId);
+    } catch (err) {
+      dispatch({ type: "runs/stepFailed", runId, error: errorMessage(err) });
+    } finally {
+      setRunBusy(null);
+    }
+  };
+
+  const steerRun = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!client || !state.activeRunId || !steerNote.trim() || runBusy) return;
+    const runId = state.activeRunId;
+    setRunBusy("steer");
+    try {
+      const res = await client.steer(runId, steerNote.trim());
+      dispatch({ type: "runs/commandSucceeded", runId, command: "steer", status: res.status });
+      setSteerNote("");
+    } catch (err) {
+      dispatch({ type: "runs/commandFailed", runId, command: "steer", error: errorMessage(err) });
+    } finally {
+      setRunBusy(null);
+    }
+  };
+
+  const runHandoff = async () => {
+    if (!client || !state.activeRunId || runBusy) return;
+    const runId = state.activeRunId;
+    setRunBusy("handoff");
+    try {
+      const res = await client.handoff(runId);
+      dispatch({ type: "runs/commandSucceeded", runId, command: "handoff", status: res.status });
+    } catch (err) {
+      dispatch({ type: "runs/commandFailed", runId, command: "handoff", error: errorMessage(err) });
+    } finally {
+      setRunBusy(null);
+    }
+  };
+
+  const runStop = async () => {
+    if (!client || !state.activeRunId || runBusy) return;
+    const runId = state.activeRunId;
+    setRunBusy("cancel");
+    try {
+      const res = await client.cancel(runId);
+      dispatch({ type: "runs/commandSucceeded", runId, command: "cancel", status: res.status });
+    } catch (err) {
+      dispatch({ type: "runs/commandFailed", runId, command: "cancel", error: errorMessage(err) });
+    } finally {
+      setRunBusy(null);
+    }
+  };
+
+  const activeRun = state.activeRunId ? state.runs[state.activeRunId] : null;
+  const activeRunLive =
+    activeRun !== null && activeRun.state !== "Ended" && activeRun.state !== "Cancelled";
+  const nowMs = state.nowMs > 0 ? state.nowMs : Date.now();
+  const liveMessage =
+    state.reviewState.phase === "pending"
+      ? "Paused — review. Approval required."
+      : state.reviewState.phase === "expired"
+        ? "Paused — review expired. Nothing was approved."
+        : state.connection.status === "connected"
+          ? "Connected."
+          : "";
+
+  const runPanel = (
+    <>
+      {!client && <p className="muted">Connect to the Levo server to start and review runs.</p>}
+      {client && (
+        <form className="run-start-form" onSubmit={(e) => void startRun(e)}>
+          <label className="field grow">
+            <span className="sr-only">New run goal</span>
+            <input
+              className="input"
+              data-testid="run-goal"
+              placeholder="Describe a goal, then press Start run"
+              value={goal}
+              onChange={(e) => setGoal(e.target.value)}
+            />
+          </label>
+          <button
+            type="submit"
+            className="btn primary"
+            data-testid="run-start"
+            disabled={runBusy !== null || goal.trim() === ""}
+          >
+            Start run
+          </button>
+        </form>
+      )}
+      {client && activeRun && (
+        <div className="run-controls" data-testid="run-controls">
+          <span className={`badge badge-run`} data-testid="run-state-badge">
+            {runBadgeLabel(state.reviewState.phase, activeRun.state)}
+          </span>
+          <code className="run-id">{activeRun.runId}</code>
+          <button type="button" className="btn small" data-testid="run-step" onClick={() => void stepRun()} disabled={runBusy !== null}>
+            Step
+          </button>
+          {activeRunLive && (
+            <>
+              <button
+                type="button"
+                className="btn small"
+                data-testid="run-handoff"
+                onClick={() => void runHandoff()}
+                disabled={runBusy !== null}
+                title="Take over manually; invalidates unconsumed tokens"
+              >
+                Hand off
+              </button>
+              <button
+                type="button"
+                className="btn small danger-ghost"
+                data-testid="run-stop"
+                onClick={() => void runStop()}
+                disabled={runBusy !== null}
+                title="Stop the run; invalidates unconsumed tokens"
+              >
+                Stop
+              </button>
+            </>
+          )}
+          <form className="steer-form" onSubmit={(e) => void steerRun(e)}>
+            <label className="sr-only" htmlFor="steer-note">
+              Steer note
+            </label>
+            <input
+              id="steer-note"
+              className="input"
+              data-testid="run-steer-note"
+              placeholder="steer: adjust the run's direction"
+              value={steerNote}
+              onChange={(e) => setSteerNote(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="btn small"
+              data-testid="run-steer"
+              disabled={runBusy !== null || steerNote.trim() === ""}
+            >
+              Steer
+            </button>
+          </form>
+        </div>
+      )}
+      {client && activeRun && <ReviewCard client={client} run={activeRun} reviewState={state.reviewState} dispatch={dispatch} nowMs={nowMs} />}
+      {client && !activeRun && (
+        <div className="review-card review-card-empty" data-testid="review-card">
+          <p className="muted">No active run.</p>
+        </div>
+      )}
+      {client && activeRun && (
+        <BudgetLine runId={activeRun.runId} budget={activeRun.budget} client={client} dispatch={dispatch} />
+      )}
+    </>
+  );
+
+  const timelinePanel = <Timeline entries={state.timeline} />;
+
+  const tasksPanel = client ? (
+    <TaskList tasks={state.tasks} error={state.tasksError} client={client} dispatch={dispatch} />
+  ) : (
+    <p className="muted">Tasks appear once connected.</p>
+  );
+
+  const consentsPanel = client ? (
+    <ConsentLedger
+      consents={state.consents}
+      requests={state.consentRequests}
+      error={state.consentsError}
+      client={client}
+      dispatch={dispatch}
+    />
+  ) : (
+    <p className="muted">Consents appear once connected.</p>
+  );
+
+  const memoryPanel = client ? (
+    <MemoryPanel entries={state.memory} error={state.memoryError} client={client} dispatch={dispatch} />
+  ) : (
+    <p className="muted">Memory appears once connected.</p>
+  );
+
+  return (
+    <AppShell
+      connectionBar={
+        <ConnectionBar
+          status={state.connection.status}
+          error={state.connection.error}
+          defaultBaseUrl={state.connection.baseUrl}
+          defaultToken={state.connection.token}
+          onConnect={(baseUrl, token) => void handleConnect(baseUrl, token)}
+          onDisconnect={handleDisconnect}
+        />
+      }
+      runPanel={runPanel}
+      timelinePanel={timelinePanel}
+      tasksPanel={tasksPanel}
+      consentsPanel={consentsPanel}
+      memoryPanel={memoryPanel}
+      connectionStatus={state.connection.status}
+      liveMessage={liveMessage}
+    />
+  );
+}
