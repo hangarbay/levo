@@ -4,7 +4,7 @@ VERSION ?= 0.1.0
 TAG := v$(VERSION)
 DIST := dist
 
-.PHONY: all run build test integTest check validate vet fmt fmt-check release dist publish snapshot install site site-build desktop-sidecar desktop-test desktop-build clean
+.PHONY: all run build test integTest check validate vet fmt fmt-check release dist publish snapshot install site site-build desktop-sidecar desktop-run desktop desktop-test desktop-build clean
 
 all: build
 
@@ -98,3 +98,18 @@ desktop-test:
 
 desktop-build:
 	cd desktop && npm ci && npm run build
+
+# Build the bundled Go sidecar and open the native Tauri window.
+desktop-run: desktop-sidecar
+	@if [ ! -d desktop/node_modules ]; then echo "installing desktop dependencies..."; (cd desktop && npm install); fi
+	@if command -v cargo-tauri >/dev/null 2>&1; then \
+	  (cd desktop && cargo tauri dev); \
+	elif [ -x desktop/node_modules/.bin/tauri ]; then \
+	  (cd desktop && ./node_modules/.bin/tauri dev); \
+	else \
+	  echo "Tauri CLI not found. Install it with: cargo install tauri-cli --version \"^2\""; \
+	  echo "Then run 'make desktop-run' again."; \
+	  exit 1; \
+	fi
+
+desktop: desktop-run
