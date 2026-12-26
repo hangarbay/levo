@@ -9,6 +9,10 @@ import (
 func eventbusOptions() eventbus.Options { return eventbus.Options{Audit: false} }
 
 func (s *Server) handleUI(w http.ResponseWriter, r *http.Request) {
+	if s.frontend != nil {
+		s.frontend.ServeHTTP(w, r)
+		return
+	}
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
 		return

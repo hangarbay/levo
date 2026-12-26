@@ -32,9 +32,15 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "desktop":
+			if err := desktop(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, "levo desktop:", err)
+				os.Exit(1)
+			}
+			return
 		}
 	}
-	fmt.Printf("levo %s - commands: version, serve (see docs/implementation-plan.md)\n", version)
+	fmt.Printf("levo %s - commands: version, serve, desktop\n", version)
 }
 
 func serve(args []string) error {

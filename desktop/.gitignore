@@ -1,6 +1,3 @@
 node_modules/
 dist/
 *.local
-src-tauri/target/
-src-tauri/binaries/
-src-tauri/gen/

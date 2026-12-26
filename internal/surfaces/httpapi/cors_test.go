@@ -25,7 +25,7 @@ func TestCORS_OnlyDesktopOriginsAllowed(t *testing.T) {
 		srv.Handler().ServeHTTP(rec, req)
 		return rec
 	}
-	for _, origin := range []string{"http://127.0.0.1:5173", "http://localhost:5173", "tauri://localhost", "http://tauri.localhost"} {
+	for _, origin := range []string{"http://127.0.0.1:5173", "http://localhost:5173"} {
 		rec := do(http.MethodOptions, origin)
 		if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != origin {
 			t.Fatalf("preflight from %s = %d %v", origin, rec.Code, rec.Header())

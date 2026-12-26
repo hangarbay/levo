@@ -18,18 +18,24 @@ import (
 
 // Server exposes the API over HTTP.
 type Server struct {
-	app   *app.App
-	token string
-	mux   *http.ServeMux
-	seq   atomic.Int64
+	app      *app.App
+	token    string
+	mux      *http.ServeMux
+	seq      atomic.Int64
+	frontend http.Handler
 }
 
 // New builds a server. token must be non-empty; every /api route requires it.
 func New(a *app.App, token string) (*Server, error) {
+	return NewWithFrontend(a, token, nil)
+}
+
+// NewWithFrontend is New with a custom UI handler served at "/".
+func NewWithFrontend(a *app.App, token string, frontend http.Handler) (*Server, error) {
 	if a == nil || token == "" {
 		return nil, errors.New("httpapi: app and token are required")
 	}
-	s := &Server{app: a, token: token}
+	s := &Server{app: a, token: token, frontend: frontend}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.handleUI)
 	mux.HandleFunc("POST /api/runs", s.auth(s.handleStart))

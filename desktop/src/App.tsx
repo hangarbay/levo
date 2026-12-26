@@ -12,7 +12,7 @@ import { ReviewCard } from "./components/ReviewCard";
 import { TaskList } from "./components/TaskList";
 import { Timeline } from "./components/Timeline";
 import { createInitialState, runBadgeLabel, storeReducer } from "./store";
-import { desktopConnection } from "./tauri";
+import { desktopBootstrap } from "./bootstrap";
 
 /** Server event types that should trigger a fresh run fetch. */
 const RUN_REFRESH_EVENTS = new Set([
@@ -147,25 +147,23 @@ export default function App() {
     dispatch({ type: "connection/set", status: "disconnected" });
   }, []);
 
-  // In the native desktop window, the Tauri shell starts the local API sidecar
-  // and hands over its loopback URL and token; connect without user input.
+  // `levo desktop` serves this shell from the local API origin and hands over
+  // the per-launch token in the URL fragment; connect without user input.
   useEffect(() => {
     if (autoConnectTried.current) return;
     autoConnectTried.current = true;
-    void desktopConnection()
-      .then((conn) => {
-        if (!conn) return;
-        dispatch({
-          type: "connection/set",
-          baseUrl: conn.base_url,
-          token: conn.token,
-          status: "connecting",
-        });
-        return handleConnect(conn.base_url, conn.token);
-      })
-      .catch((err) => {
-        dispatch({ type: "connection/set", status: "error", error: errorMessage(err) });
-      });
+    const boot = desktopBootstrap();
+    if (!boot) return;
+    if (window.history?.replaceState) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    dispatch({
+      type: "connection/set",
+      baseUrl: boot.baseUrl,
+      token: boot.token,
+      status: "connecting",
+    });
+    void handleConnect(boot.baseUrl, boot.token);
   }, [handleConnect]);
 
   // ---- run controls (start / step / steer) -------------------------------

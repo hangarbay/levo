@@ -6,10 +6,8 @@ import "net/http"
 // desktop shell's Vite server and its Tauri webview (macOS/Linux, Windows).
 // Matching is exact; every request still needs the API token.
 var desktopOrigins = map[string]bool{
-	"http://127.0.0.1:5173":  true,
-	"http://localhost:5173":  true,
-	"tauri://localhost":      true,
-	"http://tauri.localhost": true,
+	"http://127.0.0.1:5173": true,
+	"http://localhost:5173": true,
 }
 
 func cors(next http.Handler) http.Handler {

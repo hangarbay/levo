@@ -1,34 +1,37 @@
 # Levo desktop shell
 
 React + TypeScript + Vite UI over the token-protected local Levo API. The
-native window is a Tauri 2 application that embeds both the built web assets
-and the compiled Go API, so `cargo build` produces one self-contained executable
-(no Tauri CLI or sidecar file needed).
+desktop app is built entirely with Go: the shell assets are embedded into the
+`levo` binary and `levo desktop` runs the API in-process, serves the shell from
+the same loopback origin, and opens it in an app window (Chromium app mode when
+installed, otherwise the default browser).
 
-## Build and run the desktop app
+## Build and launch
 
 ```bash
 make desktop
 ```
 
-or manually:
+This builds the frontend, copies it into the Go embed directory, compiles
+`bin/levo` with the `desktop` build tag, and launches `levo desktop`. No Rust,
+cargo, Tauri, or sidecar process is involved.
+
+Manual steps:
 
 ```bash
 cd desktop && npm install && npm run build
-cargo build --release --manifest-path desktop/src-tauri/Cargo.toml
-./desktop/src-tauri/target/release/levo-desktop
+cd .. && rm -rf internal/surfaces/desktopui/dist
+cp -R desktop/dist internal/surfaces/desktopui/dist
+go build -tags desktop -o bin/levo ./cmd/levo
+./bin/levo desktop                    # opens the window
+./bin/levo desktop --no-browser       # print the URL only
 ```
 
-`desktop/src-tauri/build.rs` runs `go build ./cmd/levo` for the host platform
-and embeds the resulting binary into the desktop executable. At launch the app
-extracts the API into its app data directory, picks a free loopback port,
-generates a fresh token, starts the API against a local SQLite store, and hands
-the connection to the shell automatically. Closing the window stops the API.
-
-`npx tauri build` is only needed later for bundling a `.app`/installer with an
-icon; development and single-binary builds do not require tauri-cli. To bundle,
-run `npx tauri icon <png>` once, add the generated files to `bundle.icon` in
-`src-tauri/tauri.conf.json`, and use the Tauri CLI.
+`levo desktop` accepts `--addr 127.0.0.1:0` (loopback only, port 0 = free),
+`--db` (default: user config dir/levo/desktop.db), `--model-url` (loopback
+OpenAI-compatible endpoint), `--token`, and `--no-browser`. It generates a
+fresh token per launch and hands it to the shell in the URL fragment, which the
+shell reads and clears immediately.
 
 ## Web shell only (browser)
 
@@ -53,8 +56,8 @@ permission is granted and an action is approved.
 
 - All commands go through `src/api.ts` (typed client) and `src/store.ts`
   (pure reducer). Surfaces never touch providers or the executor.
-- The Tauri webview is restricted by CSP to itself and `http://127.0.0.1:*`;
-  the API only allows the desktop origins via CORS and still requires the
-  token on every request.
-- The embedded API runs against its own SQLite store under the app data
-  directory; the database file is not shared with `levo serve` CLI sessions.
+- In desktop mode the UI is same-origin with the API; the dev server origin is
+  the only cross-origin allowed via CORS. Every API request still requires the
+  token.
+- The desktop binary runs against its own SQLite store under the user config
+  directory; it is not shared with `levo serve` CLI sessions.

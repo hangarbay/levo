@@ -11,3 +11,6 @@ __pycache__/
 
 # default local store created by levo serve
 /levo.db*
+
+# generated desktop assets copied into the Go embed directory
+/internal/surfaces/desktopui/dist/

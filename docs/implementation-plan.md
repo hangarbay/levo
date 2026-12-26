@@ -48,7 +48,7 @@ internal/surfaces/
   cli/                        CLI/TUI surface
   httpapi/                    headless API + MCP host
   ipc/                        typed IPC contract for the desktop app
-desktop/                      Tauri + React shell (separate toolchain, phase 6)
+desktop/                      React + TS shell, embedded into the Go desktop binary
 ```
 
 Reference stack choices (implementation detail, not contract): SQLite via
@@ -146,7 +146,7 @@ send); approval/renew/drift/timeout/backpressure tests pass; crash-recovery test
    cloud transcription behind Transcription consent.
 2. `surfaces/httpapi`: typed JSON API + event stream, local auth token, MCP host with
    per-tool approval and untrusted-output lane.
-3. `ipc` + `desktop/` (Tauri + React, TS): implement Penpot A–E as the real product — onboarding
+3. `ipc` + `desktop/` (React, TS, embedded in Go): implement Penpot A–E as the real product — onboarding
    (providers + permissions), live control (timeline, review sheet with full content,
    expiry countdown + two-step Renew, states), settings (providers, safety with effective
    policy, audit retention, consent & memory). Use the Penpot file as the visual spec and
@@ -235,4 +235,4 @@ event timeline, task queue with manual activation, memory inspection/edit/
 delete/export with scope and origin task, per-task consent ledger, and the
 cloud-consent request card naming what leaves and to which provider. A reducer
 store and typed API client are unit-tested with vitest and component tests; a
-Tauri wrapper wraps the same build for the native window.
+the Go binary embeds the built shell and `levo desktop` opens it in an app window.

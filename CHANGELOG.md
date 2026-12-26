@@ -24,7 +24,7 @@ model: local runtimes, API-key providers, or official subscription plan APIs.
   redacted-extract enforcement, and credential broker backed by the OS vault.
 - **Context engine**: egress scrubber over password fields, API keys, bearer
   tokens, PEM blocks, and card numbers, with `FuzzScrub` property coverage.
-- **Desktop shell**: `desktop/` React + TypeScript + Vite surface implementing the desktop contract — full-content review card with fixed keyboard order (Enter approve, Esc deny), server-clock review countdown and two-step Renew, distinct stale/expired/paused states, run-budget line with resume adjustment, event timeline, task queue with manual activation, memory inspect/edit/delete/export, consent ledger with per-task revoke and consent-request cards, plus a Tauri window wrapper that starts the Go API as a bundled sidecar (free loopback port, fresh token, app-data store) and hands the connection to the shell; the surface shows macOS permission status and can open the matching System Settings pane.
+- **Desktop shell**: `desktop/` React + TypeScript + Vite surface implementing the desktop contract — full-content review card with fixed keyboard order (Enter approve, Esc deny), server-clock review countdown and two-step Renew, distinct stale/expired/paused states, run-budget line with resume adjustment, event timeline, task queue with manual activation, memory inspect/edit/delete/export, consent ledger with per-task revoke and consent-request cards, embedded into the Go binary behind `levo desktop`, which runs the API in-process on a free loopback port with a fresh token, serves the shell from the same origin, and opens it in an app window; the surface shows macOS permission status and can open the matching System Settings pane.
 - **Surfaces**: CLI with full review cards and fail-closed non-interactive
   mode, token-protected local HTTP API and embedded web UI, event stream, and
   typed IPC contract.
@@ -51,8 +51,8 @@ model: local runtimes, API-key providers, or official subscription plan APIs.
 
 ### Known gaps
 
-- The Tauri/React desktop shell is not built yet; the local web UI is the
-  shipped surface.
+- The desktop shell runs in a browser-engine app window (Chromium app mode or
+  the default browser); it is not a native OS webview.
 - OS drivers are system-tools implementations; native accessibility APIs
   (AXUIElement, UI Automation, AT-SPI) remain follow-up work.
 - Audit replay execution and trigger hosting are intentionally out of scope for

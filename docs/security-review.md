@@ -97,10 +97,12 @@ that enforces it.
 
 ### OS driver boundary and robustness
 
-- The local HTTP API accepts browser calls only from the desktop shell origins
-  (`http://127.0.0.1:5173`, `tauri://localhost`, `http://tauri.localhost`) and still
-  requires the API token on every request; the native desktop sidecar runs on a
-  random loopback port with a fresh per-launch token.
+- The local HTTP API accepts cross-origin browser calls only from the Vite dev
+  origin (`http://127.0.0.1:5173`); the desktop binary serves the UI and API
+  from the same loopback origin and still requires the API token on every
+  request. `levo desktop` binds a loopback address only, uses a fresh per-launch
+  token, and hands it to the shell in the URL fragment which the shell reads and
+  clears immediately.
 - `internal/core` imports only the driver interface; concrete drivers are wired
   in `cmd/levo` through `internal/platform/autodriver` by GOOS.
 - All three drivers (macOS `screencapture`/`osascript`, Linux
@@ -131,8 +133,8 @@ that enforces it.
   fails closed.
 - Audit replay execution and trigger hosting are intentional v0.1 gaps (see
   `docs/parity-matrix.md`).
-- The Tauri/React desktop shell is not built yet; the shipped surface is the
-  token-protected local web UI and JSON/SSE API.
+- The desktop shell opens in a Chromium app-mode window when available and
+  otherwise in the default browser; it is not a native accessibility surface.
 - The macOS keychain backend passes the secret to `security(1)` as an argument
   (the tool's only non-interactive form); on hosts where process arguments are
   visible to other users, prefer the platform's interactive prompt flow when it

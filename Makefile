@@ -4,7 +4,7 @@ VERSION ?= 0.1.0
 TAG := v$(VERSION)
 DIST := dist
 
-.PHONY: all run build test integTest check validate vet fmt fmt-check release dist publish snapshot install site site-build desktop-run desktop desktop-test desktop-build clean
+.PHONY: all run build test integTest check validate vet fmt fmt-check release dist publish snapshot install site site-build desktop desktop-test desktop-build clean
 
 all: build
 
@@ -93,14 +93,15 @@ clean:
 desktop-test:
 	cd desktop && npm ci && npm test
 
-desktop-build:
-	cd desktop && npm ci && npm run build
+# Build the web assets, embed them, and compile the single desktop binary.
+desktop-build: | bin
+	cd desktop && ([ -d node_modules ] || npm ci) && npm run build
+	rm -rf internal/surfaces/desktopui/dist
+	cp -R desktop/dist internal/surfaces/desktopui/dist
+	go build -tags desktop -o $(BINARY) ./cmd/levo
 
-# Build the frontend and run the self-contained desktop binary (no Tauri CLI:
-# cargo invokes build.rs, which compiles the Go API into the executable).
-desktop-run:
-	@if [ ! -d desktop/node_modules ]; then echo "installing desktop dependencies..."; (cd desktop && npm install); fi
-	(cd desktop && npm run build)
-	cargo run --manifest-path desktop/src-tauri/Cargo.toml
+# Build the desktop binary and launch the local window.
+desktop-run: desktop-build
+	./$(BINARY) desktop
 
 desktop: desktop-run
