@@ -60,8 +60,14 @@ func TestAdapter_ProbeAndCompleteResponses(t *testing.T) {
 		case "/responses":
 			b, _ := io.ReadAll(r.Body)
 			lastBody = string(b)
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"output":[{"type":"message","content":[{"type":"output_text","text":"{\"actions\":[]}"}]}],"usage":{"input_tokens":11,"output_tokens":3}}`))
+			w.Header().Set("Content-Type", "text/event-stream")
+			item := `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"actions\":[]}"}]}`
+			_, _ = io.WriteString(w, "event: response.output_text.delta\n")
+			_, _ = io.WriteString(w, `data: {"type":"response.output_text.delta","delta":"{\"actions\":[]}"}`+"\n\n")
+			_, _ = io.WriteString(w, "event: response.output_item.done\n")
+			_, _ = io.WriteString(w, "data: "+item+"\n\n")
+			_, _ = io.WriteString(w, "event: response.completed\n")
+			_, _ = io.WriteString(w, `data: {"type":"response.completed","response":{"usage":{"input_tokens":11,"output_tokens":3}}}`+"\n\n")
 		default:
 			http.NotFound(w, r)
 		}
@@ -109,8 +115,12 @@ func TestAdapter_ProbeAndCompleteResponses(t *testing.T) {
 	if strings.Contains(lastBody, "RAW SECRET") || strings.Contains(lastBody, "hunter2") || !strings.Contains(lastBody, "redacted text only") {
 		t.Fatalf("request body leaked raw input: %s", lastBody)
 	}
-	if !strings.Contains(lastBody, `"model":"gpt-5.1-codex"`) {
-		t.Fatalf("request body missing model: %s", lastBody)
+	if !strings.Contains(lastBody, `"model":"gpt-5.1-codex"`) ||
+		!strings.Contains(lastBody, `"stream":true`) ||
+		!strings.Contains(lastBody, `"tool_choice":"auto"`) ||
+		!strings.Contains(lastBody, `"store":false`) ||
+		!strings.Contains(lastBody, `"type":"input_text"`) {
+		t.Fatalf("Codex request body invalid: %s", lastBody)
 	}
 }
 
