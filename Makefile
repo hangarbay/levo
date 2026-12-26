@@ -4,7 +4,7 @@ VERSION ?= 0.1.0
 TAG := v$(VERSION)
 DIST := dist
 
-.PHONY: all run build test integTest check validate vet fmt fmt-check release dist publish snapshot install site site-build desktop desktop-test desktop-build clean
+.PHONY: all run build test integTest check validate vet fmt fmt-check release dist publish snapshot install site site-build desktop desktop-run desktop-test desktop-build clean
 
 all: build
 
