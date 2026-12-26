@@ -1,4 +1,4 @@
-// Command levo is the CLI entry point. Phase 4/5 commands: version, serve.
+// Command levo is the CLI entry point. Commands: version, serve.
 package main
 
 import (
@@ -13,7 +13,7 @@ import (
 
 	"github.com/hangarbay/levo/internal/app"
 	"github.com/hangarbay/levo/internal/domain"
-	"github.com/hangarbay/levo/internal/platform/drivers/darwin"
+	"github.com/hangarbay/levo/internal/platform/autodriver"
 	"github.com/hangarbay/levo/internal/surfaces/httpapi"
 )
 
@@ -57,7 +57,7 @@ func serve(args []string) error {
 	}
 	ctx := context.Background()
 	a, err := app.New(ctx, app.Config{
-		StorePath: *db, Driver: darwin.New(), ProviderID: domain.ProviderId(*provider), ModelID: domain.ModelId(*model), ModelURL: *modelURL, Now: time.Now,
+		StorePath: *db, Driver: autodriver.New(), ProviderID: domain.ProviderId(*provider), ModelID: domain.ModelId(*model), ModelURL: *modelURL, Now: time.Now,
 	})
 	if err != nil {
 		return err

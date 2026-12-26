@@ -1,0 +1,58 @@
+# Changelog
+
+## v0.1.0-alpha (2026-12-25)
+
+First alpha of Levo, a local-first desktop-control agent that works with any
+model: local runtimes, API-key providers, or official subscription plan APIs.
+
+### Added
+
+- **Contracts and docs**: the authoritative `ascii/` specification set,
+  `docs/parity-matrix.md`, `docs/test-matrix.md`, the system design diagram,
+  the implementation plan, and `docs/security-review.md`.
+- **Core**: event bus with 1024-event bounded backlog and all-or-nothing
+  back-pressure, run-control budgets and pause/resume rules, orchestrator with
+  lossless command/event delivery, task queue, agent loop, transient and
+  persistent memory, audit log with retention precedence, interruption service,
+  and voice-channel scaffolding.
+- **Policy and execution**: intent-aware policy, opaque single-use approval
+  tokens with atomic consume and two-step renewal, drift detection, handoff,
+  executor with postconditions and crash-ambiguity guards, plus an experimental
+  macOS OS driver.
+- **Models**: local loopback adapter, API-token adapter, subscription plan-API
+  adapter, capability registry with 5-minute probe TTL, provider gateway with
+  redacted-extract enforcement, and credential broker backed by the OS vault.
+- **Context engine**: egress scrubber over password fields, API keys, bearer
+  tokens, PEM blocks, and card numbers, with `FuzzScrub` property coverage.
+- **Surfaces**: CLI with full review cards and fail-closed non-interactive
+  mode, token-protected local HTTP API and embedded web UI, event stream, and
+  typed IPC contract.
+- **Platform**: Linux system-tools driver (`xdotool`, `wmctrl`, `xrandr`,
+  capture chain), Windows PowerShell driver, platform driver selection by GOOS,
+  and platform vaults: Windows DPAPI blobs and Linux libsecret `secret-tool`
+  (in addition to macOS keychain and the in-memory test vault).
+- **Hardening**: failure-injection gate (provider timeout, permission revoked
+  mid-run, vault failures), randomized token-lifecycle and run-control state
+  machine property tests, event-bus bounds property test, corrupt/read-only/busy
+  SQLite store tests, cross-platform build CI matrix, and goreleaser release
+  packaging with Homebrew tap and RPM outputs.
+- **Landing site**: HangarBay-styled static site with product screenshots and a
+  GitHub Pages workflow.
+
+### Changed
+
+- Integration gates are named by component (`TestRunLifecycleGate`,
+  `TestEgressBoundaryGate`, `TestPolicyExecutorGate`, `TestOverlayGate`,
+  `TestCLIInteractiveApproval`, `TestLocalAPIGate`, `TestFailureInjectionGate`,
+  and related tests) instead of delivery phase.
+- The local adapter's provider timeout is configurable for deterministic
+  failure-injection tests.
+
+### Known gaps
+
+- The Tauri/React desktop shell is not built yet; the local web UI is the
+  shipped surface.
+- OS drivers are system-tools implementations; native accessibility APIs
+  (AXUIElement, UI Automation, AT-SPI) remain follow-up work.
+- Audit replay execution and trigger hosting are intentionally out of scope for
+  v0.1.

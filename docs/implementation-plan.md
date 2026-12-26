@@ -167,6 +167,13 @@ checks for the review sheet (keyboard order, screen-reader order).
   threat-model review against the security requirements (injection boundary, scrubber,
   keychain, consent).
 
+Delivered: Linux and Windows system-tools drivers plus GOOS selection
+(`internal/platform/autodriver`), DPAPI and libsecret platform vaults, `FuzzScrub`,
+`TestPolicy_TokenLifecycleProperty`, `TestController_StateMachineProperty`,
+`TestBus_BoundsProperty`, `TestStore_*` failure tests, `TestFailureInjectionGate`,
+goreleaser + release workflow, cross-platform CI matrix, landing site, `CHANGELOG.md`,
+and `docs/security-review.md`.
+
 ## Integration gates
 
 Each component ships an end-to-end gate under `integration/` (build tag

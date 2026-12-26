@@ -34,7 +34,7 @@ named feature; the derived requirement inventory is in `docs/test-matrix.md`.
 | 25 | History and replay | `storage/audit-log` export | text-always | partial: replay execution from audit data is not yet contracted (intentional gap until v0.2). |
 | 26 | Scheduled/webhook triggers | `surfaces/headless-api` (callers) | (none) | intentional gap for v0.1: trigger hosting is out of scope; the API surface accepts external triggers. |
 | 27 | Screen-region redaction UX and consent ledger UI | Penpot E (design) + `core/context-engine` | password-on-screen-cloud-task | design in progress; contract complete, UI reconciliation pending (see review notes). |
-| 28 | Windows/Linux platform parity | `platform/*` platform-neutral contracts | (none) | contracted at contract level; OS-specific behavior (keychain, AX equivalents) is named in `target-go` and left to implementation. |
+| 28 | Windows/Linux platform parity | `platform/*` platform-neutral contracts | (none) | partial: experimental system-tools drivers (Linux: xdotool/wmctrl/xrandr/capture chain; Windows: PowerShell + user32 P/Invoke) wired by GOOS, and platform vaults (Windows DPAPI, Linux libsecret `secret-tool`) behind `storage/secret-vault`. Native accessibility APIs (UI Automation, AT-SPI) remain follow-up work. |
 
 Intentional v0.1 gaps (decided): audit replay execution, webhook/scheduler
 hosting, standing cloud-consent rules, auto-advance task queue.
