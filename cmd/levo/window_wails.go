@@ -84,6 +84,24 @@ func runDesktopUI(uiURL, detailsURL string, ctl *windowControl) error {
 		detailsWindow.Show()
 		detailsWindow.Focus()
 	}
+	placeOverlay := func(width, height int) {
+		screen := app.Screen.GetPrimary()
+		if screen == nil {
+			if got, err := win.GetScreen(); err == nil {
+				screen = got
+			}
+		}
+		if screen == nil {
+			return
+		}
+		x := screen.WorkArea.X + (screen.WorkArea.Width-width)/2
+		y := screen.WorkArea.Y + 14
+		win.SetPosition(x, y)
+	}
+	placeOverlay(overlayWidth, overlayIdleHeight)
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		go placeOverlay(overlayWidth, overlayIdleHeight)
+	})
 	ctl.SetImpl(func(mode string) error {
 		switch mode {
 		case "details":
@@ -93,7 +111,7 @@ func runDesktopUI(uiURL, detailsURL string, ctl *windowControl) error {
 			if detailsWindow != nil {
 				detailsWindow.Hide()
 			}
-			return applyOverlayMode(win, mode)
+			return applyOverlayMode(win, mode, placeOverlay)
 		default:
 			return fmt.Errorf("unknown window mode %q", mode)
 		}
@@ -103,7 +121,7 @@ func runDesktopUI(uiURL, detailsURL string, ctl *windowControl) error {
 
 // applyOverlayMode changes only the compact overlay's own bounds. It is called
 // from the authenticated HTTP surface when the shell needs more or less room.
-func applyOverlayMode(win *application.WebviewWindow, mode string) error {
+func applyOverlayMode(win *application.WebviewWindow, mode string, place func(width, height int)) error {
 	if !validWindowMode(mode) {
 		return fmt.Errorf("unknown window mode %q", mode)
 	}
@@ -115,6 +133,7 @@ func applyOverlayMode(win *application.WebviewWindow, mode string) error {
 		height = overlayExpandedHeigh
 	}
 	win.SetSize(overlayWidth, height)
+	place(overlayWidth, height)
 	win.Show()
 	return nil
 }
