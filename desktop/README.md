@@ -59,6 +59,19 @@ npm run build    # tsc + vite build → dist/
 Connect to a running `levo serve` (default `http://127.0.0.1:8787`, token from
 `levo serve --token ...`).
 
+## First-run setup
+
+After connecting, the shell shows two guided setup panels:
+
+- **Model setup** (`GET/POST /api/model`): enter the loopback OpenAI-compatible
+  endpoint and model id (Ollama, llama.cpp, vLLM, LM Studio), then Test & save.
+  The config is validated as loopback-only and persisted in the local store;
+  no API key or secret is entered there. The connection status is clear:
+  "Local model ready" or "Local model not reachable" with the server error.
+- **Mac permissions** (`GET /api/permissions`, `POST /api/permissions/{name}/request`):
+  open the matching System Settings pane for Accessibility, Screen Recording,
+  and optional Microphone.
+
 ## macOS permissions
 
 The shell shows the permission status the Go runtime reports

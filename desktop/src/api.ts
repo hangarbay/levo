@@ -101,6 +101,20 @@ export interface LevoEvent {
   payload: Record<string, string>;
 }
 
+export interface ModelStatus {
+  provider_id: string;
+  model_id: string;
+  base_url: string;
+  reachable: boolean;
+  error?: string;
+}
+
+export interface ModelConfig {
+  provider_id?: string;
+  model_id: string;
+  base_url: string;
+}
+
 export interface StartRunInput {
   goal: string;
   task_id?: string;
@@ -156,6 +170,8 @@ export interface LevoApi {
   resume(runId: string, maxSteps?: number): Promise<{ status: string }>;
   steer(runId: string, note: string): Promise<{ status: string }>;
   getTasks(): Promise<TaskItem[]>;
+  getModel(): Promise<ModelStatus>;
+  configureModel(config: ModelConfig): Promise<ModelStatus>;
   getPermissions(): Promise<Record<string, string>>;
   requestPermission(permission: string): Promise<{ state: string }>;
   activateTask(taskId: string): Promise<{ state: TaskState }>;
@@ -199,7 +215,7 @@ export class LevoClient implements LevoApi {
     if (!options.token) throw new Error("LevoClient: token is required");
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.token = options.token;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.eventSourceFactory =
       options.eventSourceFactory ?? ((url: string) => new EventSource(url) as unknown as EventSourceLike);
     this.setTimeoutImpl = options.setTimeoutImpl ?? ((fn, ms) => setTimeout(fn, ms));
@@ -278,6 +294,19 @@ export class LevoClient implements LevoApi {
   async getTasks(): Promise<TaskItem[]> {
     const res = await this.request<{ tasks: TaskItem[] }>("GET", "/api/tasks");
     return res?.tasks ?? [];
+  }
+
+  async getModel(): Promise<ModelStatus> {
+    return (await this.request<ModelStatus | undefined>("GET", "/api/model")) ?? {
+      provider_id: "",
+      model_id: "",
+      base_url: "",
+      reachable: false,
+    };
+  }
+
+  configureModel(config: ModelConfig): Promise<ModelStatus> {
+    return this.request("POST", "/api/model", config);
   }
 
   async getPermissions(): Promise<Record<string, string>> {

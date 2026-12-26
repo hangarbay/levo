@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { ConnectionStatus } from "../store";
 
@@ -29,6 +29,12 @@ export function ConnectionBar({
 }: ConnectionBarProps) {
   const [baseUrl, setBaseUrl] = useState(defaultBaseUrl);
   const [token, setToken] = useState(defaultToken);
+  useEffect(() => {
+    setBaseUrl(defaultBaseUrl);
+  }, [defaultBaseUrl]);
+  useEffect(() => {
+    if (defaultToken) setToken(defaultToken);
+  }, [defaultToken]);
   const connected = status === "connected";
   const canConnect = baseUrl.trim() !== "" && token.trim() !== "" && status !== "connecting";
 

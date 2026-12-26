@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -320,5 +321,91 @@ func TestSurfaceLedgerGate(t *testing.T) {
 	}
 	if code, tasks := apiCall(t, "GET", ts.URL+"/api/tasks", "test-token", nil); code != 200 || tasks["tasks"].([]any)[0].(map[string]any)["state"] != "Cancelled" {
 		t.Fatalf("tasks after cancel = %v", tasks)
+	}
+}
+
+// TestModelSetupGate covers the first-run model wizard surface: current model
+// status, loopback validation, saving an unreachable runtime for later, and
+// persistence of the chosen model across restarts.
+func TestModelSetupGate(t *testing.T) {
+	ctx := context.Background()
+	model1 := newModelServer(t, emptyPlan)
+	model2 := newModelServer(t, emptyPlan)
+	db := testkit.TempSQLitePath(t)
+	drv := fakedriver.New()
+	a, err := app.New(ctx, app.Config{
+		StorePath: db, Driver: drv, ModelURL: model1.URL(), ProviderID: "ollama", ModelID: "llama3", Now: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := httpapi.New(a, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	if code, _ := apiCall(t, "GET", ts.URL+"/api/model", "", nil); code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated model status = %d, want 401", code)
+	}
+	code, status := apiCall(t, "GET", ts.URL+"/api/model", "test-token", nil)
+	if code != 200 || status["reachable"] != true || status["model_id"] != "llama3" || status["base_url"] != model1.URL() {
+		t.Fatalf("model status = %d %v", code, status)
+	}
+
+	// Non-loopback endpoints are rejected without changing the config.
+	if code, res := apiCall(t, "POST", ts.URL+"/api/model", "test-token",
+		map[string]any{"model_id": "x", "base_url": "http://example.com"}); code != http.StatusBadRequest {
+		t.Fatalf("non-loopback config = %d %v, want 400", code, res)
+	}
+
+	// A configured endpoint that is not running yet is saved as unreachable.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	offline := "http://" + ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	code, saved := apiCall(t, "POST", ts.URL+"/api/model", "test-token",
+		map[string]any{"model_id": "offline", "base_url": offline})
+	if code != 200 || saved["reachable"] != false || saved["error"] == "" {
+		t.Fatalf("offline save = %d %v", code, saved)
+	}
+
+	// Saving a reachable runtime replaces the configuration immediately.
+	code, saved = apiCall(t, "POST", ts.URL+"/api/model", "test-token",
+		map[string]any{"provider_id": "ollama", "model_id": "qwen2.5", "base_url": model2.URL()})
+	if code != 200 || saved["reachable"] != true || saved["model_id"] != "qwen2.5" {
+		t.Fatalf("reachable save = %d %v", code, saved)
+	}
+	code, status = apiCall(t, "GET", ts.URL+"/api/model", "test-token", nil)
+	if code != 200 || status["model_id"] != "qwen2.5" || status["base_url"] != model2.URL() {
+		t.Fatalf("model after save = %d %v", code, status)
+	}
+
+	// The saved model survives a restart even when CLI defaults differ.
+	if err := a.Store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a2, err := app.New(ctx, app.Config{
+		StorePath: db, Driver: fakedriver.New(), ModelURL: model1.URL(),
+		ProviderID: "ollama", ModelID: "llama3", Now: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a2.Store.Close()
+	srv2, err := httpapi.New(a2, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts2 := httptest.NewServer(srv2.Handler())
+	defer ts2.Close()
+	if code, status := apiCall(t, "GET", ts2.URL+"/api/model", "test-token", nil); code != 200 ||
+		status["model_id"] != "qwen2.5" || status["base_url"] != model2.URL() {
+		t.Fatalf("model after restart = %d %v", code, status)
 	}
 }

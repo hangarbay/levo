@@ -3,6 +3,7 @@ import type { ConnectionStatus } from "../store";
 
 export interface AppShellProps {
   connectionBar: ReactNode;
+  modelPanel?: ReactNode;
   permissionPanel?: ReactNode;
   runPanel: ReactNode;
   timelinePanel: ReactNode;
@@ -24,6 +25,7 @@ const STATUS_LABELS: Record<ConnectionStatus, string> = {
 
 export function AppShell({
   connectionBar,
+  modelPanel,
   permissionPanel,
   runPanel,
   timelinePanel,
@@ -48,6 +50,7 @@ export function AppShell({
         </span>
       </header>
       <div className="connection-slot">{connectionBar}</div>
+      {modelPanel && <div className="setup-slot">{modelPanel}</div>}
       {permissionPanel && <div className="permission-slot">{permissionPanel}</div>}
       <div className="sr-only" role="status" aria-live="polite" data-testid="app-live">
         {liveMessage ?? ""}

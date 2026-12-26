@@ -7,6 +7,7 @@ import { BudgetLine } from "./components/BudgetLine";
 import { ConnectionBar } from "./components/ConnectionBar";
 import { ConsentLedger } from "./components/ConsentLedger";
 import { MemoryPanel } from "./components/MemoryPanel";
+import { ModelSetup } from "./components/ModelSetup";
 import { PermissionSetup } from "./components/PermissionSetup";
 import { ReviewCard } from "./components/ReviewCard";
 import { TaskList } from "./components/TaskList";
@@ -114,10 +115,11 @@ export default function App() {
       }
       // Memory and consent panels are best-effort so a partially available
       // server still yields a usable shell; errors render inside each panel.
-      const [memoryRes, consentsRes, permissionsRes] = await Promise.allSettled([
+      const [memoryRes, consentsRes, permissionsRes, modelRes] = await Promise.allSettled([
         next.getMemory(),
         next.getConsents(),
         next.getPermissions(),
+        next.getModel(),
       ]);
       if (memoryRes.status === "fulfilled") {
         dispatch({ type: "memory/fetched", entries: memoryRes.value });
@@ -133,6 +135,11 @@ export default function App() {
         dispatch({ type: "permissions/fetched", permissions: permissionsRes.value });
       } else {
         dispatch({ type: "permissions/failed", error: errorMessage(permissionsRes.reason) });
+      }
+      if (modelRes.status === "fulfilled") {
+        dispatch({ type: "model/fetched", model: modelRes.value });
+      } else {
+        dispatch({ type: "model/failed", error: errorMessage(modelRes.reason) });
       }
       next.connectEvents();
       dispatch({ type: "connection/set", status: "connected" });
@@ -379,6 +386,10 @@ export default function App() {
     <p className="muted">Memory appears once connected.</p>
   );
 
+  const modelPanel = client ? (
+    <ModelSetup model={state.model} error={state.modelError} client={client} dispatch={dispatch} />
+  ) : null;
+
   const permissionPanel = client ? (
     <PermissionSetup
       permissions={state.permissions ?? {}}
@@ -401,6 +412,7 @@ export default function App() {
           onDisconnect={handleDisconnect}
         />
       }
+      modelPanel={modelPanel}
       permissionPanel={permissionPanel}
       runPanel={runPanel}
       timelinePanel={timelinePanel}

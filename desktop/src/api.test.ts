@@ -427,3 +427,50 @@ describe("errorMessage", () => {
     expect(errorMessage(42)).toBe("unknown error");
   });
 });
+
+describe("global fetch receiver and model API", () => {
+  it("calls the default fetch with the global receiver (WebKit requires Window)", async () => {
+    const original = globalThis.fetch;
+    const strict = function (this: unknown, _input: RequestInfo | URL) {
+      if (this !== globalThis) throw new Error("Can only call Window.fetch on instances of Window");
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ tasks: [] }),
+      } as unknown as Response);
+    } as unknown as typeof fetch;
+    globalThis.fetch = strict;
+    try {
+      const client = new LevoClient({ baseUrl: "http://127.0.0.1:8787", token: "t" });
+      await expect(client.getTasks()).resolves.toEqual([]);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("reads and saves loopback model configuration", async () => {
+    const { fetch, calls } = makeFetch((url) => {
+      if (url.endsWith("/api/model") && calls.length === 1) {
+        return {
+          status: 200,
+          body: { provider_id: "ollama", model_id: "llama3", base_url: "http://127.0.0.1:11434", reachable: false },
+        };
+      }
+      return {
+        status: 200,
+        body: { provider_id: "ollama", model_id: "qwen2.5", base_url: "http://127.0.0.1:11434", reachable: true },
+      };
+    });
+    const client = new LevoClient({ baseUrl: "http://127.0.0.1:8787", token: "t", fetchImpl: fetch });
+    const status = await client.getModel();
+    expect(status.reachable).toBe(false);
+    const saved = await client.configureModel({
+      provider_id: "ollama",
+      model_id: "qwen2.5",
+      base_url: "http://127.0.0.1:11434",
+    });
+    expect(saved.reachable).toBe(true);
+    expect(calls[1].init.method).toBe("POST");
+    expect(JSON.parse(String(calls[1].init.body))).toMatchObject({ model_id: "qwen2.5" });
+  });
+});

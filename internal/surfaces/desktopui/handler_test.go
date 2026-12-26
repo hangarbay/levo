@@ -3,6 +3,7 @@ package desktopui_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -36,5 +37,21 @@ func TestHandler_ServesAssetsAndFallsBackToIndex(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", http.NoBody))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST / status = %d, want 405", rec.Code)
+	}
+}
+
+func TestBootstrapHandler_InjectsScript(t *testing.T) {
+	fsys := fstest.MapFS{
+		"index.html": {Data: []byte("<html><head><title>x</title></head><body>app</body></html>")},
+	}
+	h := desktopui.BootstrapHandler(fsys, `window.__LEVO_BOOTSTRAP__={"token":"t"};`)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != 200 {
+		t.Fatalf("GET / = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `<script>window.__LEVO_BOOTSTRAP__={"token":"t"};</script></head>`) {
+		t.Fatalf("bootstrap not injected: %s", body)
 	}
 }

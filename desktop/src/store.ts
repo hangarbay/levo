@@ -11,6 +11,7 @@ import type {
   LevoEvent,
   MemoryEntry,
   MemoryScope,
+  ModelStatus,
   ReviewKind,
   ReviewView,
   RunBudget,
@@ -111,6 +112,8 @@ export interface LevoState {
   consents: ConsentEntry[];
   consentsError?: string;
   consentRequests: ConsentRequest[];
+  model?: ModelStatus;
+  modelError?: string;
   timeline: TimelineEntry[];
   reviewState: ReviewState;
   /** Client ms clock from the latest clock/tick action. */
@@ -159,6 +162,8 @@ export type StoreAction =
   | { type: "consents/granted"; task_id: string; provider_id: string; scopes: string[]; at?: number }
   | { type: "consents/revoked"; task_id: string; provider_id: string; at?: number }
   | { type: "consentRequest/denied"; task_id: string; provider_id: string; at?: number }
+  | { type: "model/fetched"; model: ModelStatus }
+  | { type: "model/failed"; error: string }
   | { type: "consentRequest/dismissed"; task_id: string; provider_id: string };
 
 // ---------------------------------------------------------------------------
@@ -187,7 +192,7 @@ export const KNOWN_EVENT_TYPES: ReadonlySet<string> = new Set([
 // helpers
 // ---------------------------------------------------------------------------
 
-export const DEFAULT_BASE_URL = "http://127.0.0.1:7777";
+export const DEFAULT_BASE_URL = "http://127.0.0.1:8787";
 
 export function createInitialState(overrides: Partial<LevoState> = {}): LevoState {
   return {
@@ -920,6 +925,14 @@ export function storeReducer(state: LevoState, action: StoreAction): LevoState {
 
     case "tasks/fetched": {
       return finalize({ ...state, tasks: action.tasks, tasksError: undefined });
+    }
+
+    case "model/fetched": {
+      return { ...state, model: action.model, modelError: undefined };
+    }
+
+    case "model/failed": {
+      return { ...state, modelError: action.error };
     }
 
     case "permissions/fetched": {

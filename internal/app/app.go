@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -58,6 +59,31 @@ type App struct {
 	// ModelUnavailable is the startup probe failure, or nil. The gateway
 	// re-probes before every dispatch, so the runtime recovers by itself.
 	ModelUnavailable error
+
+	modelAdapter  *local.Adapter
+	modelProvider domain.ProviderId
+	modelModel    domain.ModelId
+	modelURL      string
+}
+
+// modelConfig is the persisted model runtime configuration. Local runtimes
+// need no secrets: the endpoint is loopback-only.
+type modelConfig struct {
+	ProviderID string `json:"provider_id,omitempty"`
+	ModelID    string `json:"model_id,omitempty"`
+	BaseURL    string `json:"base_url,omitempty"`
+}
+
+const modelConfigKey = "model.config"
+
+// ModelStatus is the current local model runtime state for setup UIs. It
+// never contains credentials.
+type ModelStatus struct {
+	ProviderID domain.ProviderId `json:"provider_id"`
+	ModelID    domain.ModelId    `json:"model_id"`
+	BaseURL    string            `json:"base_url"`
+	Reachable  bool              `json:"reachable"`
+	Error      string            `json:"error,omitempty"`
 }
 
 type clock struct{ now func() time.Time }
@@ -100,7 +126,22 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if model == "" {
 		model = "llama3"
 	}
-	adapter, err := local.New(local.Config{ProviderID: provider, ModelID: model, BaseURL: cfg.ModelURL, Now: unix})
+	modelURL := cfg.ModelURL
+	if raw, ok, err := st.LoadSetting(ctx, modelConfigKey); err == nil && ok {
+		var saved modelConfig
+		if json.Unmarshal([]byte(raw), &saved) == nil {
+			if saved.ProviderID != "" {
+				provider = domain.ProviderId(saved.ProviderID)
+			}
+			if saved.ModelID != "" {
+				model = domain.ModelId(saved.ModelID)
+			}
+			if saved.BaseURL != "" {
+				modelURL = saved.BaseURL
+			}
+		}
+	}
+	adapter, err := local.New(local.Config{ProviderID: provider, ModelID: model, BaseURL: modelURL, Now: unix})
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +171,56 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Consent: consents, Gateway: gw, Runner: runner, Orchestrator: orch, Audit: alog, Voice: voiceCh,
 		Tasks: tasks.New(), Memory: memstore.New(unix), Now: unix,
 		ModelUnavailable: probeErr,
+		modelAdapter:     adapter, modelProvider: provider, modelModel: model, modelURL: modelURL,
 	}, nil
+}
+
+// ModelStatus probes the configured local model runtime with synthetic data.
+// Callers should bound the context: an unreachable endpoint fails fast.
+func (a *App) ModelStatus(ctx context.Context) ModelStatus {
+	st := ModelStatus{ProviderID: a.modelProvider, ModelID: a.modelModel, BaseURL: a.modelURL}
+	if a.modelAdapter == nil {
+		st.Error = "no model configured"
+		return st
+	}
+	if _, err := a.modelAdapter.Probe(ctx); err != nil {
+		st.Error = err.Error()
+		return st
+	}
+	st.Reachable = true
+	return st
+}
+
+// ConfigureModel replaces the local model runtime configuration and probes it.
+// The configuration persists in the local store. A failed probe is reported in
+// the returned status (not as an error) so the setup wizard can save an
+// endpoint that is not started yet; only invalid configuration returns an error.
+func (a *App) ConfigureModel(ctx context.Context, provider domain.ProviderId, model domain.ModelId, baseURL string) (ModelStatus, error) {
+	if provider == "" {
+		provider = "ollama"
+	}
+	adapter, err := local.New(local.Config{ProviderID: provider, ModelID: model, BaseURL: baseURL, Now: a.Now})
+	if err != nil {
+		return ModelStatus{}, err
+	}
+	raw, err := json.Marshal(modelConfig{ProviderID: string(provider), ModelID: string(model), BaseURL: baseURL})
+	if err != nil {
+		return ModelStatus{}, err
+	}
+	if err := a.Store.SaveSetting(context.Background(), modelConfigKey, string(raw)); err != nil {
+		return ModelStatus{}, err
+	}
+	probeErr := a.Gateway.Register(ctx, adapter)
+	a.modelAdapter = adapter
+	a.modelProvider = provider
+	a.modelModel = model
+	a.modelURL = baseURL
+	a.ModelUnavailable = probeErr
+	st := ModelStatus{ProviderID: provider, ModelID: model, BaseURL: baseURL, Reachable: probeErr == nil}
+	if probeErr != nil {
+		st.Error = probeErr.Error()
+	}
+	return st, nil
 }
 
 type dispatch struct{ orch *orchestrator.Orchestrator }

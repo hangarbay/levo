@@ -661,3 +661,9 @@ describe("store: tasks, memory, connection", () => {
     expect(s.reviewState.phase).toBe("pending");
   });
 });
+
+describe("default connection", () => {
+  it("uses the local serve port rather than the stale 7777 default", () => {
+    expect(createInitialState().connection.baseUrl).toBe("http://127.0.0.1:8787");
+  });
+});

@@ -47,6 +47,8 @@ func NewWithFrontend(a *app.App, token string, frontend http.Handler) (*Server, 
 	mux.HandleFunc("POST /api/runs/{id}/cancel", s.auth(s.handleCancel))
 	mux.HandleFunc("POST /api/runs/{id}/steer", s.auth(s.handleSteer))
 	mux.HandleFunc("GET /api/events", s.auth(s.handleEvents))
+	mux.HandleFunc("GET /api/model", s.auth(s.handleModelStatus))
+	mux.HandleFunc("POST /api/model", s.auth(s.handleModelConfigure))
 	mux.HandleFunc("GET /api/tasks", s.auth(s.handleTasks))
 	mux.HandleFunc("GET /api/permissions", s.auth(s.handlePermissions))
 	mux.HandleFunc("POST /api/permissions/{name}/request", s.auth(s.handleRequestPermission))

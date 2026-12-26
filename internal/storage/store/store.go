@@ -73,6 +73,11 @@ var migrations = []string{
 		updated_at INTEGER NOT NULL
 	);
 	CREATE INDEX idx_tokens_run_state ON tokens(run_id, state);`,
+	`CREATE TABLE settings (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL,
+		updated_at INTEGER NOT NULL
+	);`,
 }
 
 // Open opens (creating if needed) the SQLite database at path and applies
@@ -401,4 +406,42 @@ func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 	var v int
 	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v)
 	return v, err
+}
+
+// SaveSetting stores a user/settings value by key, replacing any previous value.
+func (s *Store) SaveSetting(ctx context.Context, key, value string) error {
+	if key == "" {
+		return errors.New("store: setting key is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO settings(key, value, updated_at) VALUES (?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		key, value, s.now())
+	if err != nil {
+		return fmt.Errorf("store: save setting: %w", err)
+	}
+	return nil
+}
+
+// LoadSetting returns the stored value for key and whether it exists.
+func (s *Store) LoadSetting(ctx context.Context, key string) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", false, ErrClosed
+	}
+	var value string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("store: load setting: %w", err)
+	}
+	return value, true, nil
 }

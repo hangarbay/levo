@@ -24,6 +24,7 @@ model: local runtimes, API-key providers, or official subscription plan APIs.
   redacted-extract enforcement, and credential broker backed by the OS vault.
 - **Context engine**: egress scrubber over password fields, API keys, bearer
   tokens, PEM blocks, and card numbers, with `FuzzScrub` property coverage.
+- **First-run setup**: guided model configuration panel (`GET/POST /api/model`) with loopback validation, live reachability status, and persistence across restarts; macOS permission onboarding with System Settings links.
 - **Desktop shell**: `desktop/` React + TypeScript + Vite surface implementing the desktop contract — full-content review card with fixed keyboard order (Enter approve, Esc deny), server-clock review countdown and two-step Renew, distinct stale/expired/paused states, run-budget line with resume adjustment, event timeline, task queue with manual activation, memory inspect/edit/delete/export, consent ledger with per-task revoke and consent-request cards, embedded into the Go binary (`make build` / `make run`), which runs the API in-process on a free loopback port with a fresh token, serves the shell from the same origin, and opens a native Wails 3 WebView window (with a cgo-free browser fallback); the surface shows macOS permission status and can open the matching System Settings pane.
 - **Surfaces**: CLI with full review cards and fail-closed non-interactive
   mode, token-protected local HTTP API and embedded web UI, event stream, and

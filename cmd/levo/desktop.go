@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -78,10 +79,6 @@ func desktop(args []string) error {
 	if a.ModelUnavailable != nil {
 		fmt.Fprintf(os.Stderr, "warning: no model reachable at %s (%v); runs cannot step until it is started\n", *modelURL, a.ModelUnavailable)
 	}
-	srv, err := httpapi.NewWithFrontend(a, *token, desktopui.Handler(assets))
-	if err != nil {
-		return err
-	}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return err
@@ -89,6 +86,14 @@ func desktop(args []string) error {
 	defer ln.Close()
 	baseURL := "http://" + ln.Addr().String()
 	uiURL := baseURL + "/#token=" + url.QueryEscape(*token)
+	boot, err := json.Marshal(map[string]string{"baseUrl": baseURL, "token": *token})
+	if err != nil {
+		return err
+	}
+	srv, err := httpapi.NewWithFrontend(a, *token, desktopui.BootstrapHandler(assets, "window.__LEVO_BOOTSTRAP__="+string(boot)+";"))
+	if err != nil {
+		return err
+	}
 	go func() { _ = http.Serve(ln, srv.Handler()) }()
 	fmt.Printf("levo desktop: %s\n", uiURL)
 	if *noBrowser {
