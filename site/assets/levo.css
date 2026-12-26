@@ -1,0 +1,29 @@
+/* levo landing additions: product shot frames. Uses the HangarBay site.css tokens. */
+.shot { margin: 30px auto 0; max-width: 1000px; }
+.shot .frame {
+  background: var(--mantle);
+  border: 1px solid var(--surface0);
+  border-radius: 14px;
+  padding: 10px;
+}
+.shot .frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--surface0);
+}
+.shot figcaption {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--overlay0);
+  margin-top: 12px;
+  text-align: center;
+}
+.shot.hero-shot { max-width: 1040px; margin-top: 36px; }
+.section .shot { margin-top: 28px; }
+@media (max-width: 560px) {
+  .shot .frame { padding: 6px; border-radius: 10px; }
+  .shot figcaption { text-align: left; }
+}

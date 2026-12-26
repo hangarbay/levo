@@ -7,6 +7,7 @@
 <meta name="description" content="Levo is a local-first, open-source desktop control agent that works with any LLM: local runtimes, API keys, or subscriptions. Human-supervised by default, specified as reviewable contracts.">
 <link rel="icon" type="image/svg+xml" href="assets/levo.svg">
 <link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/levo.css">
 <meta name="theme-color" content="#11111b">
 </head>
 <body>
@@ -44,6 +45,13 @@
       <span class="chip">Apache-2.0</span>
       <span class="chip">design-first · pre-1.0</span>
     </div>
+    <figure class="shot hero-shot">
+      <div class="frame">
+        <img src="assets/screens/control.png" width="1440" height="960"
+             alt="Levo's live desktop control screen: an action timeline and a one-time review sheet for sending an email approval, next to a live desktop view where the agent is about to click cell C4 in a spreadsheet.">
+      </div>
+      <figcaption>Prototype · live desktop control — action timeline, one-time review bound to the exact email, and the live desktop with agent target.</figcaption>
+    </figure>
   </section>
 
   <section class="section">
@@ -57,7 +65,7 @@
       </div>
       <div class="card">
         <b>Bound approvals</b>
-        <p></p><span>Single-use tokens tied to the exact action, target, and observed state. Re-verified before acting; drift fails closed and re-asks.</span>
+        <span>Single-use tokens tied to the exact action, target, and observed state. Re-verified before acting; drift fails closed and re-asks.</span>
       </div>
       <div class="card">
         <b>You stay in control</b>
@@ -77,13 +85,20 @@
       </div>
       <div class="card">
         <b>Watch every action</b>
-        <p></p><span>Live screen with agent overlays, a step timeline, and an inspection mode for high-resolution context — all local.</span>
+        <span>Live screen with agent overlays, a step timeline, and an inspection mode for high-resolution context — all local.</span>
       </div>
       <div class="card">
         <b>Auditable by design</b>
         <span>A text audit log is always on, screenshots are optional and redacted, retention is yours, and wiping is one command.</span>
       </div>
     </div>
+    <figure class="shot">
+      <div class="frame">
+        <img src="assets/screens/safety.png" width="1440" height="960" loading="lazy" decoding="async"
+             alt="Levo's safety and approvals settings: policy tiers for read, edit, send and system changes, per-app rules for Mail, Numbers, Finder and Terminal, an effective-policy notice, emergency pause and stop controls, and an audit log with redaction and retention settings.">
+      </div>
+      <figcaption>Prototype · safety &amp; approvals — policy tiers, per-app rules, effective policy floors, instant stop, and an audit log with redaction and retention.</figcaption>
+    </figure>
   </section>
 
   <section class="section">
@@ -127,6 +142,13 @@
         <span class="arrow">plan quotas respected →</span>
       </div>
     </div>
+    <figure class="shot">
+      <div class="frame">
+        <img src="assets/screens/launch.png" width="1440" height="960" loading="lazy" decoding="async"
+             alt="Levo's onboarding screen: a model-provider picker with OpenAI, Anthropic, Google AI, OpenRouter, Ollama and OpenAI-compatible endpoints, plus macOS permissions for screen recording and accessibility.">
+      </div>
+      <figcaption>Prototype · onboarding — pick any provider (cloud or local) and grant only the OS access Levo needs.</figcaption>
+    </figure>
   </section>
 
   <section class="section">
