@@ -97,6 +97,10 @@ that enforces it.
 
 ### OS driver boundary and robustness
 
+- The local HTTP API accepts browser calls only from the desktop shell origins
+  (`http://127.0.0.1:5173`, `tauri://localhost`, `http://tauri.localhost`) and still
+  requires the API token on every request; the native desktop sidecar runs on a
+  random loopback port with a fresh per-launch token.
 - `internal/core` imports only the driver interface; concrete drivers are wired
   in `cmd/levo` through `internal/platform/autodriver` by GOOS.
 - All three drivers (macOS `screencapture`/`osascript`, Linux
