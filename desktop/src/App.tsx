@@ -8,6 +8,7 @@ import type { RunZone } from "./components/CommandBar";
 import { ConnectionBar } from "./components/ConnectionBar";
 import { ConsentLedger } from "./components/ConsentLedger";
 import { MemoryPanel } from "./components/MemoryPanel";
+import { OverlayPrompt } from "./components/OverlayPrompt";
 import { ModelSetup } from "./components/ModelSetup";
 import { PermissionSetup } from "./components/PermissionSetup";
 import { ReviewCard } from "./components/ReviewCard";
@@ -39,6 +40,10 @@ export default function App() {
   const [client, setClient] = useState<LevoClient | null>(null);
   const clientRef = useRef<LevoClient | null>(null);
   const autoConnectTried = useRef(false);
+  const [view, setView] = useState<"overlay" | "details">(() => {
+    if (typeof window === "undefined") return "overlay";
+    return new URLSearchParams(window.location.search).get("view") === "details" ? "details" : "overlay";
+  });
 
   const refreshRun = useCallback(async (c: LevoClient, runId: string) => {
     try {
@@ -185,6 +190,8 @@ export default function App() {
     permissions["accessibility"] === "granted" && permissions["screen-recording"] === "granted";
   const setupReady = connected && modelReady && permissionsReady;
   const [wizardOpen, setWizardOpen] = useState(() => desktopBootstrap() === null);
+  const [runBusy, setRunBusy] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState("");
   const wizardAutoChecked = useRef(false);
 
   useEffect(() => {
@@ -199,6 +206,50 @@ export default function App() {
   const activeRunLive =
     activeRun !== null && activeRun.state !== "Ended" && activeRun.state !== "Cancelled";
   const commandMode = !client || !setupReady ? "disabled" : activeRunLive ? "steer" : "run";
+  const reviewVisible = Boolean(
+    client && activeRun && (state.reviewState.phase !== "none" || activeRun.review),
+  );
+  const consentRequest = state.consentRequests[0] ?? null;
+  const overlayExpanded = wizardOpen || reviewVisible || consentRequest !== null;
+  const promptLong = prompt.includes("\n") || prompt.length > 90;
+  const overlayStatus = !client
+    ? "Connect"
+    : !setupReady
+      ? "Setup needed"
+      : activeRunLive
+        ? runBadgeLabel(state.reviewState.phase, activeRun?.state)
+        : activeRun?.result
+          ? "Result ready"
+          : "Ready";
+  const overlayStatusTone = !client
+    ? "idle"
+    : !setupReady
+      ? "error"
+      : activeRunLive || runBusy !== null
+        ? "working"
+        : "ready";
+  const setWindowMode = useCallback(
+    async (mode: "overlay" | "composer" | "expanded" | "details") => {
+      try {
+        await clientRef.current?.setWindowMode(mode);
+      } catch {
+        // Browser fallback has no native window bounds; the view still toggles.
+      }
+    },
+    [],
+  );
+  const openDetails = useCallback(() => {
+    setView("details");
+    void setWindowMode("details");
+  }, [setWindowMode]);
+  const showOverlay = useCallback(() => {
+    setView("overlay");
+    void setWindowMode("overlay");
+  }, [setWindowMode]);
+  useEffect(() => {
+    if (view !== "overlay") return;
+    void setWindowMode(overlayExpanded ? "expanded" : promptLong ? "composer" : "overlay");
+  }, [view, overlayExpanded, promptLong, setWindowMode, client]);
   const submitCommand = () => {
     const text = prompt.trim();
     if (text === "") return;
@@ -211,7 +262,6 @@ export default function App() {
 
   // ---- run controls (start / step / steer) -------------------------------
 
-  const [prompt, setPrompt] = useState("");
   const [runZone, setRunZone] = useState<RunZone>("local");
   const [includeScreen, setIncludeScreen] = useState(false);
   useEffect(() => {
@@ -220,7 +270,6 @@ export default function App() {
   useEffect(() => {
     if (state.model?.supports_screen) setIncludeScreen(true);
   }, [state.model?.supports_screen]);
-  const [runBusy, setRunBusy] = useState<string | null>(null);
   const pendingCloudTaskRef = useRef<{ goal: string; taskId: string } | null>(null);
   type PendingStart = { goal: string; taskId: string; zone: RunZone; includeScreen: boolean; providerId?: string };
   const pendingStartRef = useRef<PendingStart | null>(null);
@@ -373,6 +422,33 @@ export default function App() {
           ? "Connected."
           : "";
 
+  const grantOverlayConsent = async (request: typeof consentRequest) => {
+    if (!client || !request) return;
+    try {
+      await client.grantConsent({
+        task_id: request.task_id, provider_id: request.provider_id, scopes: request.scopes,
+      });
+      dispatch({
+        type: "consents/granted", task_id: request.task_id, provider_id: request.provider_id,
+        scopes: request.scopes, at: Math.floor(Date.now() / 1000),
+      });
+    } catch (err) {
+      dispatch({ type: "consents/failed", error: errorMessage(err) });
+    }
+  };
+
+  const denyOverlayConsent = (request: typeof consentRequest) => {
+    if (!request) return;
+    dispatch({
+      type: "consentRequest/denied", task_id: request.task_id, provider_id: request.provider_id,
+    });
+  };
+
+  const reviewNode =
+    client && activeRun && reviewVisible ? (
+      <ReviewCard client={client} run={activeRun} reviewState={state.reviewState} dispatch={dispatch} nowMs={nowMs} />
+    ) : null;
+
   const runPanel = (
     <>
       {!client && <p className="muted">Connect to the Levo server to start and review runs.</p>}
@@ -500,11 +576,63 @@ export default function App() {
     />
   );
 
+  const overlayPrompt = (
+    <OverlayPrompt
+      value={prompt}
+      onChange={setPrompt}
+      onSubmit={submitCommand}
+      onStop={activeRunLive ? () => void runStop() : undefined}
+      mode={commandMode}
+      privacyLabel={runZone === "cloud" ? "Cloud" : "On-device"}
+      includeScreen={includeScreen}
+      onIncludeScreen={setIncludeScreen}
+      screenSupported={state.model?.supports_screen === true}
+      busy={runBusy !== null}
+      setupReady={setupReady}
+      statusLabel={overlayStatus}
+      statusTone={overlayStatusTone as "idle" | "working" | "error" | "ready"}
+      statusDetail={activeRun ? `run ${activeRun.runId.slice(-6)}` : undefined}
+      error={state.connection.error ?? state.modelError ?? state.tasksError}
+      result={activeRun?.result}
+      reviewNode={reviewNode}
+      consentRequest={consentRequest}
+      onGrantConsent={grantOverlayConsent}
+      onDenyConsent={denyOverlayConsent}
+      onOpenDetails={openDetails}
+      onOpenSetup={() => setWizardOpen(true)}
+      onVoiceDraft={setPrompt}
+      onVoiceFinal={(text) => {
+        setPrompt(text);
+        if (commandMode !== "disabled") submitCommand();
+      }}
+    />
+  );
+
+  if (view === "overlay") {
+    return (
+      <>
+        {overlayPrompt}
+        <SetupWizard
+          open={wizardOpen}
+          onClose={() => setWizardOpen(false)}
+          connectionStatus={state.connection.status}
+          connected={connected}
+          modelReady={modelReady}
+          permissionsReady={permissionsReady}
+          connectionNode={connectionNode}
+          modelNode={modelPanel}
+          permissionNode={permissionPanel}
+        />
+      </>
+    );
+  }
+
   return (
     <>
       <AppShell
         commandBar={commandBar}
         onOpenSetup={() => setWizardOpen(true)}
+        onShowOverlay={showOverlay}
         setupReady={setupReady}
         runPanel={runPanel}
         timelinePanel={timelinePanel}

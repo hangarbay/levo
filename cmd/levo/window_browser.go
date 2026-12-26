@@ -14,7 +14,8 @@ import (
 // available, otherwise in the default browser. The server keeps running until
 // the user interrupts it. This is the pure-Go fallback; the desktop-tagged
 // build uses the native Wails window instead.
-func runDesktopUI(uiURL string) error {
+func runDesktopUI(uiURL string, ctl *windowControl) error {
+	ctl.SetUnavailable()
 	if err := openDesktopWindow(uiURL); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: could not open a window (%v); open %s\n", err, uiURL)
 	}

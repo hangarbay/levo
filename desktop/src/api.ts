@@ -196,6 +196,7 @@ export interface LevoApi {
   getTasks(): Promise<TaskItem[]>;
   getModel(): Promise<ModelStatus>;
   configureModel(config: ModelConfig): Promise<ModelStatus>;
+  setWindowMode(mode: "overlay" | "composer" | "expanded" | "details"): Promise<{ mode: string }>;
   startChatGPTLogin(input: { provider_id?: string; model_id: string }): Promise<ChatGPTLoginStart>;
   getChatGPTLogin(loginId: string): Promise<ChatGPTLoginState>;
   getPermissions(): Promise<Record<string, string>>;
@@ -338,6 +339,10 @@ export class LevoClient implements LevoApi {
 
   configureModel(config: ModelConfig): Promise<ModelStatus> {
     return this.request("POST", "/api/model", config);
+  }
+
+  async setWindowMode(mode: "overlay" | "composer" | "expanded" | "details"): Promise<{ mode: string }> {
+    return (await this.request<{ mode: string }>("POST", `/api/window/${mode}`)) ?? { mode };
   }
 
   startChatGPTLogin(input: { provider_id?: string; model_id: string }): Promise<ChatGPTLoginStart> {

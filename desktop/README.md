@@ -59,6 +59,14 @@ npm run build    # tsc + vite build → dist/
 Connect to a running `levo serve` (default `http://127.0.0.1:8787`, token from
 `levo serve --token ...`).
 
+## Floating overlay
+
+The native app now opens as a small, always-on-top, frameless overlay at the
+top center: a single composer with Run/Steer, Stop, microphone input, and a
+compact status pill. It expands when a review/consent is pending or the task
+text grows, then collapses again. Timeline, tasks, consents, memory, and model
+setup live behind the overlay's explicit details control.
+
 ## First-run setup wizard and command bar
 
 On first launch (or whenever setup is incomplete) the shell opens a four-step

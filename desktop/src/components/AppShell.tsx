@@ -11,6 +11,7 @@ export interface AppShellProps {
   consentsPanel: ReactNode;
   memoryPanel: ReactNode;
   connectionStatus: ConnectionStatus;
+  onShowOverlay?: () => void;
   /** Announced to screen readers when the run/review state changes. */
   liveMessage?: string;
 }
@@ -33,6 +34,7 @@ export function AppShell({
   consentsPanel,
   memoryPanel,
   connectionStatus,
+  onShowOverlay,
   liveMessage,
 }: AppShellProps) {
   return (
@@ -46,6 +48,11 @@ export function AppShell({
           <span className="brand-sub">desktop control</span>
         </div>
         <div className="topbar-actions">
+          {onShowOverlay && (
+            <button className="btn small" type="button" data-testid="open-prompt" onClick={onShowOverlay}>
+              Prompt
+            </button>
+          )}
           <span className={`conn-pill conn-${connectionStatus}`} data-testid="app-conn-pill">
             {STATUS_LABELS[connectionStatus]}
           </span>

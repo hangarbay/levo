@@ -23,7 +23,7 @@ build: | bin
 	cd desktop && ([ -d node_modules ] || npm ci) && npm run build
 	rm -rf internal/surfaces/desktopui/dist
 	cp -R desktop/dist internal/surfaces/desktopui/dist
-	$(DESKTOP_ENV) CGO_ENABLED=1 go build -tags "production desktop" -o $(BINARY) ./cmd/levo
+	$(DESKTOP_ENV) CGO_ENABLED=1 go build -tags "production desktop private_mac_apis" -o $(BINARY) ./cmd/levo
 
 run: build
 	./$(BINARY)

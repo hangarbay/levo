@@ -91,13 +91,15 @@ func desktop(args []string) error {
 	if err != nil {
 		return err
 	}
-	go func() { _ = http.Serve(ln, srv.Handler()) }()
+	windowCtl := newWindowControl()
+	handler := &windowAPIHandler{next: srv.Handler(), control: windowCtl, token: *token}
+	go func() { _ = http.Serve(ln, handler) }()
 	fmt.Printf("levo desktop: %s\n", uiURL)
 	if *noBrowser {
 		waitForShutdown()
 		return nil
 	}
-	return runDesktopUI(uiURL)
+	return runDesktopUI(uiURL, windowCtl)
 }
 
 func waitForShutdown() {
