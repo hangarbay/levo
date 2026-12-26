@@ -93,12 +93,13 @@ clean:
 desktop-test:
 	cd desktop && npm ci && npm test
 
-# Build the web assets, embed them, and compile the single desktop binary.
+# Build the web assets, embed them, and compile the single Wails desktop binary.
+# Build deps: macOS needs Xcode CLT; Linux needs libgtk-3-dev and libwebkit2gtk-4.1-dev (or gtk4/webkitgtk-6.0).
 desktop-build: | bin
 	cd desktop && ([ -d node_modules ] || npm ci) && npm run build
 	rm -rf internal/surfaces/desktopui/dist
 	cp -R desktop/dist internal/surfaces/desktopui/dist
-	go build -tags desktop -o $(BINARY) ./cmd/levo
+	CGO_ENABLED=1 go build -tags "production desktop" -o $(BINARY) ./cmd/levo
 
 # Build the desktop binary and launch the local window.
 desktop-run: desktop-build

@@ -1,10 +1,9 @@
 # Levo desktop shell
 
 React + TypeScript + Vite UI over the token-protected local Levo API. The
-desktop app is built entirely with Go: the shell assets are embedded into the
-`levo` binary and `levo desktop` runs the API in-process, serves the shell from
-the same loopback origin, and opens it in an app window (Chromium app mode when
-installed, otherwise the default browser).
+native app is built with **Wails 3** (Go + system WebView, the same stack used
+by larvyn): `make desktop` compiles the shell assets into the Go binary and
+launches a native window with the API running in-process.
 
 ## Build and launch
 
@@ -13,8 +12,17 @@ make desktop
 ```
 
 This builds the frontend, copies it into the Go embed directory, compiles
-`bin/levo` with the `desktop` build tag, and launches `levo desktop`. No Rust,
-cargo, Tauri, or sidecar process is involved.
+`bin/levo` with `-tags "production desktop"` (Wails native window), and runs
+`levo desktop`. The Wails window loads the shell from the same-origin loopback
+server started by `levo desktop`, so API and SSE traffic need no cross-origin
+setup.
+
+Requirements for a native build:
+- macOS: Xcode Command Line Tools (cgo + WKWebView/AppKit)
+- Linux: `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` (or GTK4/WebKitGTK 6)
+- Windows: WebView2 runtime (bundled by Windows 11); crosses from Linux/macOS
+  with `GOOS=windows CGO_ENABLED=0 go build -tags "production desktop"` if
+  needed
 
 Manual steps:
 
@@ -22,10 +30,14 @@ Manual steps:
 cd desktop && npm install && npm run build
 cd .. && rm -rf internal/surfaces/desktopui/dist
 cp -R desktop/dist internal/surfaces/desktopui/dist
-go build -tags desktop -o bin/levo ./cmd/levo
-./bin/levo desktop                    # opens the window
-./bin/levo desktop --no-browser       # print the URL only
+CGO_ENABLED=1 go build -tags "production desktop" -o bin/levo ./cmd/levo
+./bin/levo desktop                    # native Wails window
+./bin/levo desktop --no-browser       # print the URL only (no window)
 ```
+
+Without the `desktop` tag, `go build ./cmd/levo` still produces a cgo-free
+binary whose `levo desktop` opens the shell in a Chromium app-mode window or
+the default browser; this is useful for development and headless machines.
 
 `levo desktop` accepts `--addr 127.0.0.1:0` (loopback only, port 0 = free),
 `--db` (default: user config dir/levo/desktop.db), `--model-url` (loopback
@@ -56,8 +68,7 @@ permission is granted and an action is approved.
 
 - All commands go through `src/api.ts` (typed client) and `src/store.ts`
   (pure reducer). Surfaces never touch providers or the executor.
-- In desktop mode the UI is same-origin with the API; the dev server origin is
-  the only cross-origin allowed via CORS. Every API request still requires the
-  token.
+- Wails provides the native window; the UI and API share the loopback origin,
+  so no Wails JS bindings are needed and the existing web client is reused.
 - The desktop binary runs against its own SQLite store under the user config
   directory; it is not shared with `levo serve` CLI sessions.

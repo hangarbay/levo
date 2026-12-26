@@ -133,8 +133,9 @@ that enforces it.
   fails closed.
 - Audit replay execution and trigger hosting are intentional v0.1 gaps (see
   `docs/parity-matrix.md`).
-- The desktop shell opens in a Chromium app-mode window when available and
-  otherwise in the default browser; it is not a native accessibility surface.
+- The desktop shell uses a Wails 3 native WebView window (WKWebView/WebView2/
+  WebKitGTK) with the API in-process on a loopback origin; the cgo-free build
+  falls back to a Chromium app-mode window or the default browser.
 - The macOS keychain backend passes the secret to `security(1)` as an argument
   (the tool's only non-interactive form); on hosts where process arguments are
   visible to other users, prefer the platform's interactive prompt flow when it

@@ -235,4 +235,4 @@ event timeline, task queue with manual activation, memory inspection/edit/
 delete/export with scope and origin task, per-task consent ledger, and the
 cloud-consent request card naming what leaves and to which provider. A reducer
 store and typed API client are unit-tested with vitest and component tests; a
-the Go binary embeds the built shell and `levo desktop` opens it in an app window.
+the Go binary embeds the built shell, and `desktop`-tagged builds open a native Wails 3 window (cgo-free builds fall back to a browser app window).

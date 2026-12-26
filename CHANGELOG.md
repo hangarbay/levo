@@ -24,7 +24,7 @@ model: local runtimes, API-key providers, or official subscription plan APIs.
   redacted-extract enforcement, and credential broker backed by the OS vault.
 - **Context engine**: egress scrubber over password fields, API keys, bearer
   tokens, PEM blocks, and card numbers, with `FuzzScrub` property coverage.
-- **Desktop shell**: `desktop/` React + TypeScript + Vite surface implementing the desktop contract — full-content review card with fixed keyboard order (Enter approve, Esc deny), server-clock review countdown and two-step Renew, distinct stale/expired/paused states, run-budget line with resume adjustment, event timeline, task queue with manual activation, memory inspect/edit/delete/export, consent ledger with per-task revoke and consent-request cards, embedded into the Go binary behind `levo desktop`, which runs the API in-process on a free loopback port with a fresh token, serves the shell from the same origin, and opens it in an app window; the surface shows macOS permission status and can open the matching System Settings pane.
+- **Desktop shell**: `desktop/` React + TypeScript + Vite surface implementing the desktop contract — full-content review card with fixed keyboard order (Enter approve, Esc deny), server-clock review countdown and two-step Renew, distinct stale/expired/paused states, run-budget line with resume adjustment, event timeline, task queue with manual activation, memory inspect/edit/delete/export, consent ledger with per-task revoke and consent-request cards, embedded into the Go binary behind `levo desktop`, which runs the API in-process on a free loopback port with a fresh token, serves the shell from the same origin, and opens a native Wails 3 WebView window (with a cgo-free browser fallback); the surface shows macOS permission status and can open the matching System Settings pane.
 - **Surfaces**: CLI with full review cards and fail-closed non-interactive
   mode, token-protected local HTTP API and embedded web UI, event stream, and
   typed IPC contract.
@@ -51,8 +51,9 @@ model: local runtimes, API-key providers, or official subscription plan APIs.
 
 ### Known gaps
 
-- The desktop shell runs in a browser-engine app window (Chromium app mode or
-  the default browser); it is not a native OS webview.
+- Native Wails builds need cgo and per-OS system WebView libraries (Xcode CLT
+  on macOS, GTK/WebKitGTK on Linux); Windows WebView2 builds cross-compile
+  without cgo.
 - OS drivers are system-tools implementations; native accessibility APIs
   (AXUIElement, UI Automation, AT-SPI) remain follow-up work.
 - Audit replay execution and trigger hosting are intentionally out of scope for
