@@ -1,0 +1,10 @@
+# build output
+/levo
+/bin/
+/dist/
+/_site/
+
+# local tooling state
+.crush/
+__pycache__/
+.DS_Store
