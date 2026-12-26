@@ -35,6 +35,12 @@ feature BuildContext
   The local context pack holds observation digests and memory references for
   on-device use. Cloud-bound content is a separate, minimized artifact:
 
+  MUST deliver the user's goal to the model: the local model input includes
+  the goal before on-device screen context, and a cloud-bound extract includes
+  the goal only after the egress scrubber runs on it.
+  MAY include a captured screen frame in a cloud-bound extract only when the
+  user explicitly authorized screen frames for the run, the selected provider
+  declares Vision, and the consent scope includes ScreenFrames.
   MUST produce egress_extract only when the zone permits the target provider
   and a per-task consent covers it. For a LocalOnly zone, or when consent is
   missing, egress_extract MUST be None and no cloud-bound material is built.

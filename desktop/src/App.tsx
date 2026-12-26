@@ -210,8 +210,26 @@ export default function App() {
 
   const [prompt, setPrompt] = useState("");
   const [runZone, setRunZone] = useState<RunZone>("local");
+  const [includeScreen, setIncludeScreen] = useState(false);
   const [runBusy, setRunBusy] = useState<string | null>(null);
   const pendingCloudTaskRef = useRef<{ goal: string; taskId: string } | null>(null);
+
+  const runUntilPause = async (c: LevoClient, runId: string) => {
+    // SkyDive-style behavior: a submitted prompt runs automatically until the
+    // model says it is done or Levo pauses for review/budget/error.
+    for (let i = 0; i < 64; i++) {
+      if (clientRef.current !== c) return;
+      try {
+        const result = await c.stepRun(runId);
+        dispatch({ type: "runs/stepSucceeded", runId, result });
+        await refreshRun(c, runId);
+        if (result.done || result.paused) return;
+      } catch (err) {
+        dispatch({ type: "runs/stepFailed", runId, error: errorMessage(err) });
+        return;
+      }
+    }
+  };
 
   const startRun = async (goalText: string) => {
     if (!client || !goalText.trim() || runBusy) return;
@@ -232,12 +250,14 @@ export default function App() {
       const res = await client.startRun({
         goal: goalText.trim(),
         zone: runZone,
+        ...(runZone === "cloud" && includeScreen ? { screen_frames: true } : {}),
         ...(taskID ? { task_id: taskID } : {}),
       });
       pendingCloudTaskRef.current = null;
       dispatch({ type: "runs/started", runId: res.run_id });
       setPrompt("");
       await refreshRun(client, res.run_id);
+      await runUntilPause(client, res.run_id);
     } catch (err) {
       dispatch({ type: "runs/commandFailed", runId: "", command: "start", error: errorMessage(err) });
     } finally {
@@ -351,6 +371,12 @@ export default function App() {
           )}
         </div>
       )}
+      {client && activeRun?.result && (
+        <div className="review-card run-result" data-testid="run-result">
+          <b>Result</b>
+          <pre>{activeRun.result}</pre>
+        </div>
+      )}
       {client && activeRun && <ReviewCard client={client} run={activeRun} reviewState={state.reviewState} dispatch={dispatch} nowMs={nowMs} />}
       {client && !activeRun && (
         <div className="review-card review-card-empty" data-testid="review-card">
@@ -427,6 +453,8 @@ export default function App() {
       zone={runZone}
       onZoneChange={setRunZone}
       cloudEnabled={state.model?.consent_required === true}
+      includeScreen={includeScreen}
+      onIncludeScreen={setIncludeScreen}
       busy={runBusy !== null}
       setupReady={setupReady}
       onOpenSetup={() => setWizardOpen(true)}

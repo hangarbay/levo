@@ -52,6 +52,8 @@ export interface StepResult {
   paused: boolean;
   paused_for_review: boolean;
   note?: string;
+  /** The model's textual result when it returned no further actions. */
+  result?: string;
 }
 
 export type TaskState = "Active" | "Queued" | "Done" | "Failed" | "Cancelled";
@@ -139,6 +141,7 @@ export interface StartRunInput {
   task_id?: string;
   zone?: "local" | "cloud";
   max_steps?: number;
+  screen_frames?: boolean;
 }
 
 /** Error carrying the HTTP status and the parsed body (409s include step fields). */

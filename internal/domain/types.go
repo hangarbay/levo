@@ -128,9 +128,17 @@ type ReviewDecision struct {
 	Kind    ReviewDecisionKind `json:"kind"`
 }
 
+type EgressImage struct {
+	// Data is omitted from JSON so a context pack or log cannot accidentally
+	// serialize raw screen pixels.
+	Data []byte `json:"-"`
+	MIME string `json:"mime,omitempty"`
+}
+
 type EgressExtract struct {
-	Text       string   `json:"text"`
-	Redactions []string `json:"redactions"`
+	Text       string       `json:"text"`
+	Redactions []string     `json:"redactions"`
+	Image      *EgressImage `json:"image,omitempty"`
 }
 
 type ContextPack struct {

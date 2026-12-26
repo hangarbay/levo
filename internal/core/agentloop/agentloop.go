@@ -51,6 +51,9 @@ type Deps struct {
 	Bus      *eventbus.Bus
 	Consents ConsentSource
 	Clock    func() int64
+	// Capabilities reports the configured model's declared capabilities. When
+	// nil, no optional screen image is requested.
+	Capabilities func() []domain.Capability
 }
 
 type pendingReview struct {
@@ -73,6 +76,9 @@ type StepResult struct {
 	Paused          bool // the run is paused (review, budget, or needs review)
 	PausedForReview bool // paused with a pending review for the surface
 	Note            string
+	// Result is the model's textual answer for a completed step (usually when
+	// it returned no further actions).
+	Result string
 }
 
 // Runner drives runs step by step. It implements orchestrator.Loop (Deliver)
@@ -187,6 +193,22 @@ func localText(obs driver.Observation) string {
 	return b.String()
 }
 
+// buildModelPrompt puts the user's goal in front of the on-device screen
+// context so every provider sees the task, not just observation text.
+func buildModelPrompt(goal, screenText string) string {
+	goal = strings.TrimSpace(goal)
+	screenText = strings.TrimSpace(screenText)
+	switch {
+	case goal == "" && screenText == "":
+		return ""
+	case goal == "":
+		return screenText
+	case screenText == "":
+		return goal
+	}
+	return "Goal: " + goal + "\n\nScreen context:\n" + screenText
+}
+
 func toContextCapture(obs driver.Observation) ctxengine.Capture {
 	ax := make([]ctxengine.AXField, 0, len(obs.Fields))
 	for _, f := range obs.Fields {
@@ -212,30 +234,54 @@ func (r *Runner) RunStep(ctx context.Context, runID domain.RunId) (StepResult, e
 		return StepResult{}, ErrNotRunning
 	}
 
-	// 1. Fresh observation.
-	obs, err := r.deps.Driver.Observe(ctx, driver.ObserveRequest{})
-	if err != nil {
-		return StepResult{}, err
-	}
-	// 2. Context pack (+ redacted extract only when zone + consent allow).
+	// Per-task consent is read before observation so the driver captures a
+	// screen frame only when the user explicitly authorized screen frames and
+	// the configured provider declares Vision.
 	var consents []domain.Consent
 	if r.deps.Consents != nil {
 		consents = r.deps.Consents.Active(taskID)
 	}
+	var caps map[domain.Capability]bool
+	if r.deps.Capabilities != nil {
+		caps = map[domain.Capability]bool{}
+		for _, c := range r.deps.Capabilities() {
+			caps[c] = true
+		}
+	}
+	includeImage := caps[domain.CapVision] && ctxengine.ScreenFramesAllowed(zone, consents)
+	requiredCaps := []domain.Capability{domain.CapTextGeneration}
+	if includeImage {
+		requiredCaps = append(requiredCaps, domain.CapVision)
+	}
+
+	// 1. Fresh observation.
+	obs, err := r.deps.Driver.Observe(ctx, driver.ObserveRequest{IncludeImage: includeImage})
+	if err != nil {
+		return StepResult{}, err
+	}
+	// 2. Context pack: the user goal and, only with zone+consent, redacted
+	// screen text and an explicitly authorized screen frame.
 	pack := ctxengine.BuildContext(ctxengine.BuildInput{
 		RunID: runID, Goal: goal, Capture: toContextCapture(obs), Zone: zone, Consents: consents,
+		Image: obs.Image, ImageMIME: obs.ImageMIME,
 	})
-	text := localText(obs)
+	screenText := localText(obs)
+	modelInput := buildModelPrompt(goal, screenText)
 
+	var modelImage *spi.ChatImage
+	if pack.Pack.EgressExtract != nil && pack.Pack.EgressExtract.Image != nil {
+		modelImage = &spi.ChatImage{MIME: pack.Pack.EgressExtract.Image.MIME, Data: pack.Pack.EgressExtract.Image.Data}
+	}
 	// 3. Model call through the gateway.
 	resp, err := r.deps.Gateway.Complete(ctx, gateway.Call{TaskID: taskID, Request: spi.Request{
 		Model: domain.ModelRequest{
 			RunID: runID, StepID: domain.StepId(fmt.Sprintf("step-%d", stepNo)),
-			ContextDigest: policy.DigestText(text), PrivacyZone: zone,
-			RequiredCapabilities: []domain.Capability{domain.CapTextGeneration},
+			ContextDigest: policy.DigestText(modelInput), PrivacyZone: zone,
+			RequiredCapabilities: requiredCaps,
 		},
-		Input:   text,
+		Input:   modelInput,
 		Extract: pack.Pack.EgressExtract,
+		Image:   modelImage,
 	}})
 	if err != nil {
 		return StepResult{}, err
@@ -256,7 +302,7 @@ func (r *Runner) RunStep(ctx context.Context, runID domain.RunId) (StepResult, e
 		return StepResult{}, err
 	}
 	if len(actions) == 0 {
-		return StepResult{Done: true}, nil
+		return StepResult{Done: true, Result: thought}, nil
 	}
 
 	// 6. Decide and act.

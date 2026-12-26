@@ -1458,3 +1458,22 @@ select {
   padding-top: 14px;
   border-top: 1px solid var(--surface0);
 }
+
+/* Larger standalone prompt styling */
+.command-input {
+  font-size: 14px;
+  min-height: 40px;
+}
+
+.command-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--subtext0);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.run-result pre {
+  margin: 8px 0 0;
+}

@@ -3,6 +3,7 @@ package spi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,9 +18,25 @@ type chatRequest struct {
 	Stream   bool          `json:"stream"`
 }
 
+// ChatImage is one authorized screen frame attached to a chat completion.
+type ChatImage struct {
+	MIME string
+	Data []byte
+}
+
 type chatMessage struct {
 	Role    string `json:"role"`
-	Content string `json:"content"`
+	Content any    `json:"content"`
+}
+
+type chatContentPart struct {
+	Type     string        `json:"type"`
+	Text     string        `json:"text,omitempty"`
+	ImageURL *chatImageURL `json:"image_url,omitempty"`
+}
+
+type chatImageURL struct {
+	URL string `json:"url"`
 }
 
 type chatResponse struct {
@@ -56,9 +73,26 @@ func MapStatus(provider domain.ProviderId, status int) error {
 // an OpenAI-compatible /chat/completions endpoint. headers must not contain
 // anything that should be logged; nothing from headers appears in errors.
 func OpenAICompatibleComplete(ctx context.Context, client *http.Client, baseURL, model, input string, headers map[string]string, provider domain.ProviderId) (string, ChatUsage, error) {
+	return OpenAICompatibleCompleteWithImage(ctx, client, baseURL, model, input, nil, headers, provider)
+}
+
+// OpenAICompatibleCompleteWithImage is OpenAICompatibleComplete with an
+// optional authorized image attachment.
+func OpenAICompatibleCompleteWithImage(ctx context.Context, client *http.Client, baseURL, model, input string, image *ChatImage, headers map[string]string, provider domain.ProviderId) (string, ChatUsage, error) {
+	var content any = input
+	if image != nil && len(image.Data) > 0 {
+		mime := image.MIME
+		if mime == "" {
+			mime = "image/png"
+		}
+		content = []chatContentPart{
+			{Type: "text", Text: input},
+			{Type: "image_url", ImageURL: &chatImageURL{URL: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(image.Data)}},
+		}
+	}
 	body, err := json.Marshal(chatRequest{
 		Model:    model,
-		Messages: []chatMessage{{Role: "user", Content: input}},
+		Messages: []chatMessage{{Role: "user", Content: content}},
 	})
 	if err != nil {
 		return "", ChatUsage{}, Wrap(provider, ErrBadResponse, "encode request")

@@ -27,6 +27,13 @@ type Capture struct {
 	OCRText string
 }
 
+// Exported wrapper over the scrubber so callers can redact user-supplied goal
+// text before it becomes part of a cloud-bound extract.
+func ScrubText(s string, location string) (string, []string) {
+	reds := map[string]bool{}
+	return scrubString(s, location, reds), sortedRedactions(reds)
+}
+
 // BuildInput is everything BuildContext needs for one observation.
 type BuildInput struct {
 	RunID      domain.RunId
@@ -35,6 +42,10 @@ type BuildInput struct {
 	Zone       domain.PrivacyZone
 	Consents   []domain.Consent
 	MemoryRefs []string
+	// Image is the captured frame bytes. It is included in the cloud extract
+	// only when ScreenFrames consent is active.
+	Image     []byte
+	ImageMIME string
 }
 
 // BuildResult pairs the context pack with advisory-only injection warnings.
@@ -185,12 +196,16 @@ func Scrub(c Capture) (text string, redactions []string) {
 	if c.OCRText != "" {
 		lines = append(lines, "screen text: "+scrubString(c.OCRText, "screen text", reds))
 	}
+	return strings.Join(lines, "\n"), sortedRedactions(reds)
+}
+
+func sortedRedactions(reds map[string]bool) []string {
 	out := make([]string, 0, len(reds))
 	for k := range reds {
 		out = append(out, k)
 	}
 	sort.Strings(out)
-	return strings.Join(lines, "\n"), out
+	return out
 }
 
 // ScanAdvisory returns advisory warnings for injection-like phrases. It never
@@ -204,6 +219,20 @@ func ScanAdvisory(text string) []string {
 		}
 	}
 	return warnings
+}
+
+// ScreenFramesAllowed reports whether an authorized screen frame may leave
+// for this zone/provider combination.
+func ScreenFramesAllowed(zone domain.PrivacyZone, consents []domain.Consent) bool {
+	if zone.Mode != domain.PrivacyCloudOptIn {
+		return false
+	}
+	for _, c := range consents {
+		if providerAllowed(zone, c.ProviderID) && hasScope(c, domain.ScopeScreenFrames) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasScope(c domain.Consent, scope domain.ConsentScope) bool {
@@ -255,11 +284,26 @@ func BuildContext(in BuildInput) BuildResult {
 	var warnings []string
 
 	if EgressAllowed(in.Zone, in.Consents) {
-		text, redactions := Scrub(in.Capture)
+		goalText, goalReds := ScrubText(in.Goal, "user goal")
+		screenText, screenReds := Scrub(in.Capture)
+		redactions := append(append([]string(nil), goalReds...), screenReds...)
+		sort.Strings(redactions)
+		parts := make([]string, 0, 2)
+		if goalText != "" {
+			parts = append(parts, "Goal: "+goalText)
+		}
+		if screenText != "" {
+			parts = append(parts, "Screen context:\n"+screenText)
+		}
+		text := strings.Join(parts, "\n\n")
 		pack.Redactions = redactions
 		pack.EgressExtract = &domain.EgressExtract{Text: text, Redactions: redactions}
-		pack.EgressNote = "redacted text only; no screen pixels"
+		pack.EgressNote = "redacted user goal and redacted screen text only; no screen pixels"
 		warnings = ScanAdvisory(text)
+		if len(in.Image) > 0 && ScreenFramesAllowed(in.Zone, in.Consents) {
+			pack.EgressExtract.Image = &domain.EgressImage{Data: in.Image, MIME: in.ImageMIME}
+			pack.EgressNote = "redacted user goal, redacted screen text, and an authorized screen frame"
+		}
 	} else {
 		pack.EgressExtract = nil
 		pack.Redactions = nil

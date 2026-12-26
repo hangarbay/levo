@@ -667,3 +667,20 @@ describe("default connection", () => {
     expect(createInitialState().connection.baseUrl).toBe("http://127.0.0.1:8787");
   });
 });
+
+describe("model result lifecycle", () => {
+  it("records the model result in the timeline and run record", () => {
+    const state = storeReducer(createInitialState(), {
+      type: "runs/fetched",
+      run: makeRun({ state: "Running", review: undefined }),
+      receivedAt: RECEIVED_AT,
+    });
+    const next = storeReducer(state, {
+      type: "runs/stepSucceeded",
+      runId: RUN_ID,
+      result: { outcomes: [], done: true, paused: false, paused_for_review: false, result: "Water is wet." },
+    });
+    expect(next.runs[RUN_ID].result).toBe("Water is wet.");
+    expect(next.timeline.some((e) => e.type === "ModelResult" && e.text === "Water is wet.")).toBe(true);
+  });
+});

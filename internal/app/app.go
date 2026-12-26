@@ -270,31 +270,36 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		probeErr = gw.Register(ctx, adapter)
 	}
 
-	runner := agentloop.New(agentloop.Deps{
-		Driver: cfg.Driver, Gateway: gw, Policy: pol, Executor: ex, Control: ctl, Bus: bus, Consents: consents, Clock: unix,
-	})
-	orch := orchestrator.New(st, bus, ctl, consents, ck)
-	orch.SetLoop(runner)
-
-	alog := audit.New(unix)
-	if err := alog.Attach(ctx, bus, "audit"); err != nil {
-		return nil, err
-	}
-	voiceCh := voice.New(dispatch{orch: orch}, func(goal string) domain.RunCommand {
-		zone := domain.PrivacyZone{Mode: domain.PrivacyLocalOnly}
-		budget := domain.RunBudget{MaxSteps: 20, WallClockSeconds: 600, CostMilli: 1000, MaxRetries: 2}
-		return domain.RunCommand{Goal: &goal, PrivacyZone: &zone, Budget: &budget}
-	})
-	return &App{
+	app := &App{
 		Store: st, Bus: bus, Control: ctl, Policy: pol, Executor: ex, Driver: cfg.Driver,
-		Consent: consents, Gateway: gw, Runner: runner, Orchestrator: orch, Audit: alog, Voice: voiceCh,
+		Consent: consents, Gateway: gw, Orchestrator: nil, Audit: nil, Voice: nil,
 		Tasks: tasks.New(), Memory: memstore.New(unix), Now: unix,
 		ModelUnavailable: probeErr,
 		modelAdapter:     adapter, modelProvider: provider, modelModel: model, modelURL: modelURL,
 		modelKind: kind, modelAuthMode: authModeFor(kind), broker: broker,
 		hasCredential: hasCredential, openBrowser: cfg.OpenBrowser,
 		chatgptLogins: map[string]*chatGPTLogin{},
-	}, nil
+	}
+	runner := agentloop.New(agentloop.Deps{
+		Driver: cfg.Driver, Gateway: gw, Policy: pol, Executor: ex, Control: ctl, Bus: bus, Consents: consents, Clock: unix,
+		Capabilities: app.ModelCapabilities,
+	})
+	orch := orchestrator.New(st, bus, ctl, consents, ck)
+	orch.SetLoop(runner)
+	app.Runner = runner
+	app.Orchestrator = orch
+	alog := audit.New(unix)
+	if err := alog.Attach(ctx, bus, "audit"); err != nil {
+		return nil, err
+	}
+	app.Audit = alog
+	voiceCh := voice.New(dispatch{orch: orch}, func(goal string) domain.RunCommand {
+		zone := domain.PrivacyZone{Mode: domain.PrivacyLocalOnly}
+		budget := domain.RunBudget{MaxSteps: 20, WallClockSeconds: 600, CostMilli: 1000, MaxRetries: 2}
+		return domain.RunCommand{Goal: &goal, PrivacyZone: &zone, Budget: &budget}
+	})
+	app.Voice = voiceCh
+	return app, nil
 }
 
 // ModelStatus probes the configured model runtime with synthetic data. It
@@ -326,6 +331,17 @@ func (a *App) ActiveProviderID() domain.ProviderId {
 	a.modelMu.Lock()
 	defer a.modelMu.Unlock()
 	return a.modelProvider
+}
+
+// ModelCapabilities reports the configured model's declared capabilities for
+// optional capabilities such as Vision.
+func (a *App) ModelCapabilities() []domain.Capability {
+	a.modelMu.Lock()
+	defer a.modelMu.Unlock()
+	if a.modelAdapter == nil {
+		return nil
+	}
+	return append([]domain.Capability(nil), a.modelAdapter.Record().Capabilities...)
 }
 
 // ActiveModelIsCloud reports whether the configured provider requires
@@ -482,7 +498,12 @@ func savedRefVaultID(c *modelConfig) string {
 }
 
 func cloudAdapterConfig(kind ProviderKind, provider domain.ProviderId, model domain.ModelId, baseURL string) apitoken.Config {
-	cfg := apitoken.Config{ProviderID: provider, ModelID: model, BaseURL: baseURL}
+	cfg := apitoken.Config{
+		ProviderID: provider, ModelID: model, BaseURL: baseURL,
+		// Cloud providers in this preset group support vision attachments; the
+		// screen frame is sent only with explicit ScreenFrames consent.
+		Capabilities: []domain.Capability{domain.CapTextGeneration, domain.CapToolCalls, domain.CapVision},
+	}
 	switch kind {
 	case ProviderAnthropic:
 		cfg.AuthHeader = "x-api-key"

@@ -64,3 +64,38 @@ describe("CommandBar", () => {
     expect(onOpenSetup).toHaveBeenCalled();
   });
 });
+
+describe("CommandBar screen frame authorization", () => {
+  it("offers an explicit Screen toggle only for Cloud runs", () => {
+    const onIncludeScreen = vi.fn();
+    const { rerender } = render(
+      <CommandBar
+        value=""
+        onChange={vi.fn()}
+        onSubmit={vi.fn()}
+        mode="run"
+        zone="cloud"
+        onZoneChange={vi.fn()}
+        cloudEnabled
+        includeScreen={false}
+        onIncludeScreen={onIncludeScreen}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("command-screen").querySelector("input")!);
+    expect(onIncludeScreen).toHaveBeenCalledWith(true);
+    rerender(
+      <CommandBar
+        value=""
+        onChange={vi.fn()}
+        onSubmit={vi.fn()}
+        mode="run"
+        zone="local"
+        onZoneChange={vi.fn()}
+        cloudEnabled
+        includeScreen={false}
+        onIncludeScreen={onIncludeScreen}
+      />,
+    );
+    expect(screen.queryByTestId("command-screen")).not.toBeInTheDocument();
+  });
+});

@@ -3,6 +3,7 @@ package chatgpt
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -89,7 +90,7 @@ func New(cfg Config) (*Adapter, error) {
 		cfg.BaseURL = CodexBaseURL
 	}
 	if len(cfg.Capabilities) == 0 {
-		cfg.Capabilities = []domain.Capability{domain.CapTextGeneration, domain.CapToolCalls}
+		cfg.Capabilities = []domain.Capability{domain.CapTextGeneration, domain.CapToolCalls, domain.CapVision}
 	}
 	if cfg.ContextLimit == 0 {
 		cfg.ContextLimit = 128000
@@ -163,9 +164,20 @@ func (a *Adapter) Probe(ctx context.Context) (domain.ProbeResult, error) {
 	return res, spi.MapStatus(a.cfg.ProviderID, resp.StatusCode)
 }
 
+type responsesContentPart struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	ImageURL string `json:"image_url,omitempty"`
+}
+
+type responsesInputMessage struct {
+	Role    string                 `json:"role"`
+	Content []responsesContentPart `json:"content"`
+}
+
 type responsesRequest struct {
 	Model  string `json:"model"`
-	Input  string `json:"input"`
+	Input  any    `json:"input"`
 	Stream bool   `json:"stream"`
 }
 
@@ -193,7 +205,21 @@ func (a *Adapter) Complete(ctx context.Context, req spi.Request) (domain.ModelRe
 	if err != nil {
 		return domain.ModelResponse{}, err
 	}
-	body, err := json.Marshal(responsesRequest{Model: string(a.cfg.ModelID), Input: req.Extract.Text})
+	var input any = req.Extract.Text
+	if req.Extract.Image != nil && len(req.Extract.Image.Data) > 0 {
+		mime := req.Extract.Image.MIME
+		if mime == "" {
+			mime = "image/png"
+		}
+		input = []responsesInputMessage{{
+			Role: "user",
+			Content: []responsesContentPart{
+				{Type: "input_text", Text: req.Extract.Text},
+				{Type: "input_image", ImageURL: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(req.Extract.Image.Data)},
+			},
+		}}
+	}
+	body, err := json.Marshal(responsesRequest{Model: string(a.cfg.ModelID), Input: input})
 	if err != nil {
 		return domain.ModelResponse{}, spi.Wrap(a.cfg.ProviderID, spi.ErrBadResponse, "encode request")
 	}

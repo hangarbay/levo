@@ -60,13 +60,20 @@ type Observation struct {
 	OCRText   string
 	DisplayID string
 	HighRes   bool
+	// Image is retained only when ObserveRequest.IncludeImage was set. It is
+	// never logged or emitted; it is handed only to the context/egress layer.
+	Image     []byte
+	ImageMIME string
 }
 
-// ObserveRequest selects what to capture.
+// ObserveRequest selects what to capture. IncludeImage asks the driver to
+// retain the captured frame bytes for an authorized model request; callers
+// must not request it without explicit user authorization.
 type ObserveRequest struct {
-	DisplayID *string
-	Region    *string
-	HighRes   bool
+	DisplayID    *string
+	Region       *string
+	HighRes      bool
+	IncludeImage bool
 }
 
 // Driver is the OS boundary. Implementations must fail closed: unclear target

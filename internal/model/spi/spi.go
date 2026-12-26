@@ -34,6 +34,10 @@ type Request struct {
 	Model   domain.ModelRequest
 	Input   string
 	Extract *domain.EgressExtract
+	// Image is an optional authorized screen frame for providers that declare
+	// Vision. Cloud adapters take it from Extract.Image; local adapters may
+	// use it only when the caller explicitly authorized it.
+	Image *ChatImage
 }
 
 // Adapter is implemented by every provider adapter.

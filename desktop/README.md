@@ -65,6 +65,18 @@ On first launch (or whenever setup is incomplete) the shell opens a four-step
 setup wizard: Connect → Model → Permissions → Ready. The wizard is reachable
 anytime from the **Setup** button in the top bar and walks through connecting
 the local Levo service, choosing the model provider (including ChatGPT
+sign-in or a cloud API key), and granting macOS permissions. A single
+SkyDive-style task prompt sits at the top: submitting it runs the task
+automatically until completion, review, budget pause, or an error. Cloud runs
+can optionally request screen frames; screen pixels are sent only after
+explicit ScreenFrames consent, and only to a provider that declares Vision.
+
+
+
+On first launch (or whenever setup is incomplete) the shell opens a four-step
+setup wizard: Connect → Model → Permissions → Ready. The wizard is reachable
+anytime from the **Setup** button in the top bar and walks through connecting
+the local Levo service, choosing the model provider (including ChatGPT
 sign-in or a cloud API key), and granting macOS permissions. The main screen
 keeps one task input at the top: it starts a run when no run is active and
 steers the live run otherwise, with Local/Cloud zone selection beside it.

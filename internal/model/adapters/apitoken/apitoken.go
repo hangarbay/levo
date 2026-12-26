@@ -132,7 +132,11 @@ func (a *Adapter) Complete(ctx context.Context, req spi.Request) (domain.ModelRe
 	if err != nil {
 		return domain.ModelResponse{}, err
 	}
-	content, usage, err := spi.OpenAICompatibleComplete(ctx, a.client, a.cfg.BaseURL, string(a.cfg.ModelID), req.Extract.Text, headers, a.cfg.ProviderID)
+	var image *spi.ChatImage
+	if req.Extract.Image != nil && len(req.Extract.Image.Data) > 0 {
+		image = &spi.ChatImage{MIME: req.Extract.Image.MIME, Data: req.Extract.Image.Data}
+	}
+	content, usage, err := spi.OpenAICompatibleCompleteWithImage(ctx, a.client, a.cfg.BaseURL, string(a.cfg.ModelID), req.Extract.Text, image, headers, a.cfg.ProviderID)
 	if err != nil {
 		return domain.ModelResponse{}, err
 	}

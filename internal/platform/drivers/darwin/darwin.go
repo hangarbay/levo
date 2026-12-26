@@ -260,6 +260,10 @@ func (d *Driver) Observe(ctx context.Context, req driver.ObserveRequest) (driver
 		DisplayID: display,
 		HighRes:   req.HighRes,
 	}
+	if req.IncludeImage && len(png) > 0 {
+		obs.Image = png
+		obs.ImageMIME = "image/png"
+	}
 	if axDump != "" {
 		obs.Fields = []driver.Field{{Path: "/frontmost", Role: "ax-summary", Value: axDump}}
 	}

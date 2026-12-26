@@ -483,6 +483,22 @@ func TestCloudModelConsentGate(t *testing.T) {
 		t.Fatal("no ConsentRequested event emitted")
 	}
 
+	// An explicit Screen toggle asks for both redacted context and screen
+	// frames; nothing is sent until the user grants those scopes.
+	code, res = apiCall(t, "POST", ts.URL+"/api/runs", "test-token",
+		map[string]any{"goal": "cloud task", "zone": "cloud", "task_id": "task-frames", "screen_frames": true})
+	if code != http.StatusConflict || !strings.Contains(res["error"].(string), "consent required") {
+		t.Fatalf("unconsented screen-frame start = %d %v", code, res)
+	}
+	select {
+	case evt := <-events:
+		if evt.Payload["task_id"] != "task-frames" || evt.Payload["scopes"] != "RedactedContext,ScreenFrames" {
+			t.Fatalf("screen-frame consent event = %+v", evt)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no ScreenFrames consent request emitted")
+	}
+
 	// Granting consent for that task lets the same Cloud start proceed.
 	if code, res := apiCall(t, "POST", ts.URL+"/api/consents/grant", "test-token",
 		map[string]any{"task_id": "task-cloud", "provider_id": "openai", "scopes": []string{"RedactedContext"}}); code != 200 {

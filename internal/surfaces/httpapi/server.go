@@ -100,10 +100,11 @@ func decode(r *http.Request, v any) error {
 }
 
 type startRequest struct {
-	Goal     string `json:"goal"`
-	TaskID   string `json:"task_id,omitempty"`
-	Zone     string `json:"zone,omitempty"` // "local" (default) or "cloud"
-	MaxSteps int    `json:"max_steps,omitempty"`
+	Goal         string `json:"goal"`
+	TaskID       string `json:"task_id,omitempty"`
+	Zone         string `json:"zone,omitempty"` // "local" (default) or "cloud"
+	MaxSteps     int    `json:"max_steps,omitempty"`
+	ScreenFrames bool   `json:"screen_frames,omitempty"`
 }
 
 func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +115,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	zone := domain.PrivacyZone{Mode: domain.PrivacyLocalOnly}
 	var cloudProvider domain.ProviderId
+	var consentScopes string
 	if req.Zone == "cloud" {
 		if !s.app.ActiveModelIsCloud() {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "select a cloud provider in Model setup before starting a Cloud run"})
@@ -128,6 +130,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		// consent candidate so consent is explicit about the destination.
 		cloudProvider = s.app.ActiveProviderID()
 		zone = domain.PrivacyZone{Mode: domain.PrivacyCloudOptIn, AllowedProviders: []domain.ProviderId{cloudProvider}}
+		consentScopes = string(domain.ScopeRedactedContext)
+		if req.ScreenFrames {
+			consentScopes += "," + string(domain.ScopeScreenFrames)
+		}
 	}
 	steps := req.MaxSteps
 	if steps <= 0 {
@@ -155,7 +161,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 				Payload: map[string]string{
 					"task_id":     req.TaskID,
 					"provider_id": string(cloudProvider),
-					"scopes":      string(domain.ScopeRedactedContext),
+					"scopes":      consentScopes,
 				},
 			})
 			writeJSON(w, http.StatusConflict, map[string]string{
@@ -237,7 +243,7 @@ func stepJSON(res agentloop.StepResult) map[string]any {
 	for i, o := range res.Outcomes {
 		outcomes[i] = string(o)
 	}
-	return map[string]any{"outcomes": outcomes, "done": res.Done, "paused": res.Paused, "paused_for_review": res.PausedForReview, "note": res.Note}
+	return map[string]any{"outcomes": outcomes, "done": res.Done, "paused": res.Paused, "paused_for_review": res.PausedForReview, "note": res.Note, "result": res.Result}
 }
 
 func (s *Server) handleReview(w http.ResponseWriter, r *http.Request) {

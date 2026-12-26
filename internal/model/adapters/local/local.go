@@ -140,7 +140,11 @@ func (a *Adapter) Probe(ctx context.Context) (domain.ProbeResult, error) {
 // Complete performs a local chat completion. It uses req.Input as given: a
 // LocalSocket provider is never cloud-bound.
 func (a *Adapter) Complete(ctx context.Context, req spi.Request) (domain.ModelResponse, error) {
-	content, usage, err := spi.OpenAICompatibleComplete(ctx, a.client, a.cfg.BaseURL, string(a.cfg.ModelID), req.Input, nil, a.cfg.ProviderID)
+	var image *spi.ChatImage
+	if req.Image != nil && len(req.Image.Data) > 0 {
+		image = &spi.ChatImage{MIME: req.Image.MIME, Data: req.Image.Data}
+	}
+	content, usage, err := spi.OpenAICompatibleCompleteWithImage(ctx, a.client, a.cfg.BaseURL, string(a.cfg.ModelID), req.Input, image, nil, a.cfg.ProviderID)
 	if err != nil {
 		return domain.ModelResponse{}, err
 	}

@@ -11,6 +11,8 @@ export interface CommandBarProps {
   zone: RunZone;
   onZoneChange: (zone: RunZone) => void;
   cloudEnabled: boolean;
+  includeScreen?: boolean;
+  onIncludeScreen?: (value: boolean) => void;
   busy?: boolean;
   setupReady?: boolean;
   onOpenSetup?: () => void;
@@ -24,6 +26,8 @@ export function CommandBar({
   zone,
   onZoneChange,
   cloudEnabled,
+  includeScreen = false,
+  onIncludeScreen,
   busy = false,
   setupReady = true,
   onOpenSetup,
@@ -37,8 +41,8 @@ export function CommandBar({
           ? "Connect to Levo to start a run"
           : "Finish setup to start a run"
         : zone === "cloud"
-          ? "Describe a task (asks consent before cloud data leaves this device)"
-          : "Describe a task, then press Run";
+          ? "Ask Levo to do something…"
+          : "Ask Levo to do something…";
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -62,6 +66,16 @@ export function CommandBar({
         autoComplete="off"
         spellCheck={false}
       />
+      {mode === "run" && zone === "cloud" && onIncludeScreen && (
+        <label className="command-option" data-testid="command-screen" title="Requires ScreenFrames consent; nothing is sent until consent is granted">
+          <input
+            type="checkbox"
+            checked={includeScreen}
+            onChange={(e) => onIncludeScreen(e.target.checked)}
+          />
+          Screen
+        </label>
+      )}
       {mode === "run" && (
         <select
           className="input command-zone"

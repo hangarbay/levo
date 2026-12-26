@@ -65,6 +65,8 @@ export interface RunRecord {
   reviewMessage?: string;
   lastError?: string;
   needsReviewFetch?: boolean;
+  /** Last model result text for the active run (cleared on a new step). */
+  result?: string;
 }
 
 export interface ReviewState {
@@ -697,6 +699,7 @@ export function storeReducer(state: LevoState, action: StoreAction): LevoState {
       const updated: RunRecord = {
         ...prev,
         state: stateAfterStep(prev.state, action.result),
+        result: action.result.result,
       };
       runs = { ...runs, [action.runId]: updated };
       next = { ...next, runs };
@@ -710,6 +713,15 @@ export function storeReducer(state: LevoState, action: StoreAction): LevoState {
             : "Step complete",
         runId: action.runId,
       });
+      if (action.result.result) {
+        next = addTimeline(next, {
+          at: action.at ?? 0,
+          kind: "state",
+          type: "ModelResult",
+          text: action.result.result,
+          runId: action.runId,
+        });
+      }
       if (action.result.note) {
         next = addTimeline(next, {
           at: action.at ?? 0,
