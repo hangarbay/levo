@@ -67,6 +67,9 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
+	if a.ModelUnavailable != nil {
+		fmt.Fprintf(os.Stderr, "warning: no model reachable at %s (%v); runs cannot step until it is started\n", *modelURL, a.ModelUnavailable)
+	}
 	fmt.Printf("levo local surface: http://%s/?token=%s\n", *addr, *token)
 	return http.ListenAndServe(*addr, srv.Handler())
 }

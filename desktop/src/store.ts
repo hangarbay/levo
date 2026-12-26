@@ -99,6 +99,9 @@ export interface ConsentRequest {
 
 export interface LevoState {
   connection: ConnectionState;
+  permissions?: Record<string, string>;
+  permissionsError?: string;
+  permissionRequests?: Record<string, string>;
   activeRunId: string | null;
   runs: Record<string, RunRecord>;
   tasks: TaskItem[];
@@ -141,6 +144,10 @@ export type StoreAction =
   | { type: "clock/tick"; nowMs: number }
   | { type: "tasks/fetched"; tasks: TaskItem[] }
   | { type: "tasks/failed"; error: string }
+  | { type: "permissions/fetched"; permissions: Record<string, string> }
+  | { type: "permissions/failed"; error: string }
+  | { type: "permission/requested"; permission: string; state: string }
+  | { type: "permission/requestFailed"; permission: string; error: string }
   | { type: "tasks/activateSucceeded"; taskId: string; state: TaskState; at?: number }
   | { type: "tasks/activateFailed"; error: string; at?: number }
   | { type: "memory/fetched"; entries: MemoryEntry[] }
@@ -185,6 +192,8 @@ export const DEFAULT_BASE_URL = "http://127.0.0.1:7777";
 export function createInitialState(overrides: Partial<LevoState> = {}): LevoState {
   return {
     connection: { baseUrl: DEFAULT_BASE_URL, token: "", status: "disconnected" },
+    permissions: {},
+    permissionRequests: {},
     activeRunId: null,
     runs: {},
     tasks: [],
@@ -911,6 +920,26 @@ export function storeReducer(state: LevoState, action: StoreAction): LevoState {
 
     case "tasks/fetched": {
       return finalize({ ...state, tasks: action.tasks, tasksError: undefined });
+    }
+
+    case "permissions/fetched": {
+      return { ...state, permissions: { ...action.permissions }, permissionsError: undefined };
+    }
+
+    case "permissions/failed": {
+      return { ...state, permissionsError: action.error };
+    }
+
+    case "permission/requested": {
+      return {
+        ...state,
+        permissions: { ...state.permissions, [action.permission]: action.state },
+        permissionRequests: { ...state.permissionRequests, [action.permission]: action.state },
+      };
+    }
+
+    case "permission/requestFailed": {
+      return { ...state, permissionRequests: { ...state.permissionRequests, [action.permission]: action.error } };
     }
 
     case "tasks/failed": {

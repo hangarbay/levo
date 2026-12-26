@@ -8,3 +8,6 @@
 .crush/
 __pycache__/
 .DS_Store
+
+# default local store created by levo serve
+/levo.db*

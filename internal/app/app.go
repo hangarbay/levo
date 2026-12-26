@@ -20,6 +20,7 @@ import (
 	"github.com/hangarbay/levo/internal/model/adapters/local"
 	"github.com/hangarbay/levo/internal/model/gateway"
 	"github.com/hangarbay/levo/internal/model/registry"
+	"github.com/hangarbay/levo/internal/model/spi"
 	"github.com/hangarbay/levo/internal/platform/driver"
 	"github.com/hangarbay/levo/internal/storage/audit"
 	"github.com/hangarbay/levo/internal/storage/consent"
@@ -54,6 +55,9 @@ type App struct {
 	Tasks        *tasks.Queue
 	Memory       *memstore.Store
 	Now          func() int64
+	// ModelUnavailable is the startup probe failure, or nil. The gateway
+	// re-probes before every dispatch, so the runtime recovers by itself.
+	ModelUnavailable error
 }
 
 type clock struct{ now func() time.Time }
@@ -100,8 +104,10 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := gw.Register(ctx, adapter); err != nil {
-		return nil, err
+	probeErr := gw.Register(ctx, adapter)
+	if probeErr != nil && !errors.Is(probeErr, spi.ErrProviderUnavailable) {
+		_ = st.Close()
+		return nil, probeErr
 	}
 
 	runner := agentloop.New(agentloop.Deps{
@@ -123,6 +129,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Store: st, Bus: bus, Control: ctl, Policy: pol, Executor: ex, Driver: cfg.Driver,
 		Consent: consents, Gateway: gw, Runner: runner, Orchestrator: orch, Audit: alog, Voice: voiceCh,
 		Tasks: tasks.New(), Memory: memstore.New(unix), Now: unix,
+		ModelUnavailable: probeErr,
 	}, nil
 }
 

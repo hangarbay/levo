@@ -202,6 +202,22 @@ func TestSurfaceLedgerGate(t *testing.T) {
 		t.Fatalf("task entry = %v", entry)
 	}
 
+	// macOS permissions are exposed to the desktop onboarding UI.
+	code, perms := apiCall(t, "GET", ts.URL+"/api/permissions", "test-token", nil)
+	if code != 200 {
+		t.Fatalf("permissions = %d %v", code, perms)
+	}
+	pmap, _ := perms["permissions"].(map[string]any)
+	if pmap == nil || pmap["accessibility"] != "granted" {
+		t.Fatalf("permissions payload = %v", perms)
+	}
+	if code, req := apiCall(t, "POST", ts.URL+"/api/permissions/accessibility/request", "test-token", nil); code != 200 || req["state"] != "granted" {
+		t.Fatalf("request permission = %d %v", code, req)
+	}
+	if code, _ := apiCall(t, "GET", ts.URL+"/api/permissions", "", nil); code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated permissions status = %d, want 401", code)
+	}
+
 	// Step to a pending review: the run view carries the countdown and budget.
 	drv.PushObservation(drvObs("screen-1", "ax-1", time.Now().Unix()))
 	code, _ = apiCall(t, "POST", runURL+"/step", "test-token", nil)

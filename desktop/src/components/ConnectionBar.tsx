@@ -22,7 +22,7 @@ const STATUS_LABELS: Record<ConnectionStatus, string> = {
 export function ConnectionBar({
   status,
   error,
-  defaultBaseUrl = "http://127.0.0.1:7777",
+  defaultBaseUrl = "http://127.0.0.1:8787",
   defaultToken = "",
   onConnect,
   onDisconnect,
@@ -52,7 +52,7 @@ export function ConnectionBar({
             spellCheck={false}
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="http://127.0.0.1:7777"
+            placeholder="http://127.0.0.1:8787"
           />
         </label>
         <label className="field">

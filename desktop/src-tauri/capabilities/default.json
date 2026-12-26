@@ -1,7 +1,17 @@
 {
   "$schema": "https://schema.tauri.app/capabilities/default-schema.json",
   "identifier": "default",
-  "description": "The local window needs only its own webview and the loopback API.",
+  "description": "The local window can launch only the bundled Levo API sidecar.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    {
+      "identifier": "shell:allow-execute",
+      "allow": [{ "name": "binaries/levo", "sidecar": true, "args": true }]
+    },
+    {
+      "identifier": "shell:allow-spawn",
+      "allow": [{ "name": "binaries/levo", "sidecar": true, "args": true }]
+    }
+  ]
 }

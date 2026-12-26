@@ -156,6 +156,8 @@ export interface LevoApi {
   resume(runId: string, maxSteps?: number): Promise<{ status: string }>;
   steer(runId: string, note: string): Promise<{ status: string }>;
   getTasks(): Promise<TaskItem[]>;
+  getPermissions(): Promise<Record<string, string>>;
+  requestPermission(permission: string): Promise<{ state: string }>;
   activateTask(taskId: string): Promise<{ state: TaskState }>;
   getMemory(): Promise<MemoryEntry[]>;
   putMemory(entry: MemoryWrite): Promise<{ ok: true }>;
@@ -276,6 +278,15 @@ export class LevoClient implements LevoApi {
   async getTasks(): Promise<TaskItem[]> {
     const res = await this.request<{ tasks: TaskItem[] }>("GET", "/api/tasks");
     return res?.tasks ?? [];
+  }
+
+  async getPermissions(): Promise<Record<string, string>> {
+    const res = await this.request<{ permissions: Record<string, string> }>("GET", "/api/permissions");
+    return res?.permissions ?? {};
+  }
+
+  requestPermission(permission: string): Promise<{ state: string }> {
+    return this.request("POST", `/api/permissions/${encodeURIComponent(permission)}/request`);
   }
 
   activateTask(taskId: string): Promise<{ state: TaskState }> {

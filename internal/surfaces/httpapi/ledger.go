@@ -11,6 +11,7 @@ import (
 
 	"github.com/hangarbay/levo/internal/core/tasks"
 	"github.com/hangarbay/levo/internal/domain"
+	"github.com/hangarbay/levo/internal/platform/driver"
 	"github.com/hangarbay/levo/internal/storage/memory"
 )
 
@@ -29,6 +30,40 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 		out = append(out, map[string]any{"id": string(t.ID), "goal": t.Goal, "state": string(t.State)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": out})
+}
+
+func (s *Server) handlePermissions(w http.ResponseWriter, r *http.Request) {
+	states, err := s.app.Driver.Permissions(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	out := make(map[string]string, len(states))
+	for permission, state := range states {
+		out[string(permission)] = string(state)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"permissions": out})
+}
+
+func (s *Server) handleRequestPermission(w http.ResponseWriter, r *http.Request) {
+	var p driver.Permission
+	switch driver.Permission(r.PathValue("name")) {
+	case driver.PermissionScreenRecording:
+		p = driver.PermissionScreenRecording
+	case driver.PermissionAccessibility:
+		p = driver.PermissionAccessibility
+	case driver.PermissionMicrophone:
+		p = driver.PermissionMicrophone
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown permission"})
+		return
+	}
+	state, err := s.app.Driver.RequestPermission(r.Context(), p)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"state": string(state)})
 }
 
 func (s *Server) handleTaskActivate(w http.ResponseWriter, r *http.Request) {

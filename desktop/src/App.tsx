@@ -7,10 +7,12 @@ import { BudgetLine } from "./components/BudgetLine";
 import { ConnectionBar } from "./components/ConnectionBar";
 import { ConsentLedger } from "./components/ConsentLedger";
 import { MemoryPanel } from "./components/MemoryPanel";
+import { PermissionSetup } from "./components/PermissionSetup";
 import { ReviewCard } from "./components/ReviewCard";
 import { TaskList } from "./components/TaskList";
 import { Timeline } from "./components/Timeline";
 import { createInitialState, runBadgeLabel, storeReducer } from "./store";
+import { desktopConnection } from "./tauri";
 
 /** Server event types that should trigger a fresh run fetch. */
 const RUN_REFRESH_EVENTS = new Set([
@@ -33,6 +35,7 @@ export default function App() {
   const [state, dispatch] = useReducer(storeReducer, undefined, () => createInitialState());
   const [client, setClient] = useState<LevoClient | null>(null);
   const clientRef = useRef<LevoClient | null>(null);
+  const autoConnectTried = useRef(false);
 
   const refreshRun = useCallback(async (c: LevoClient, runId: string) => {
     try {
@@ -111,9 +114,10 @@ export default function App() {
       }
       // Memory and consent panels are best-effort so a partially available
       // server still yields a usable shell; errors render inside each panel.
-      const [memoryRes, consentsRes] = await Promise.allSettled([
+      const [memoryRes, consentsRes, permissionsRes] = await Promise.allSettled([
         next.getMemory(),
         next.getConsents(),
+        next.getPermissions(),
       ]);
       if (memoryRes.status === "fulfilled") {
         dispatch({ type: "memory/fetched", entries: memoryRes.value });
@@ -124,6 +128,11 @@ export default function App() {
         dispatch({ type: "consents/fetched", consents: consentsRes.value });
       } else {
         dispatch({ type: "consents/failed", error: errorMessage(consentsRes.reason) });
+      }
+      if (permissionsRes.status === "fulfilled") {
+        dispatch({ type: "permissions/fetched", permissions: permissionsRes.value });
+      } else {
+        dispatch({ type: "permissions/failed", error: errorMessage(permissionsRes.reason) });
       }
       next.connectEvents();
       dispatch({ type: "connection/set", status: "connected" });
@@ -137,6 +146,27 @@ export default function App() {
     setClient(null);
     dispatch({ type: "connection/set", status: "disconnected" });
   }, []);
+
+  // In the native desktop window, the Tauri shell starts the local API sidecar
+  // and hands over its loopback URL and token; connect without user input.
+  useEffect(() => {
+    if (autoConnectTried.current) return;
+    autoConnectTried.current = true;
+    void desktopConnection()
+      .then((conn) => {
+        if (!conn) return;
+        dispatch({
+          type: "connection/set",
+          baseUrl: conn.base_url,
+          token: conn.token,
+          status: "connecting",
+        });
+        return handleConnect(conn.base_url, conn.token);
+      })
+      .catch((err) => {
+        dispatch({ type: "connection/set", status: "error", error: errorMessage(err) });
+      });
+  }, [handleConnect]);
 
   // ---- run controls (start / step / steer) -------------------------------
 
@@ -351,6 +381,16 @@ export default function App() {
     <p className="muted">Memory appears once connected.</p>
   );
 
+  const permissionPanel = client ? (
+    <PermissionSetup
+      permissions={state.permissions ?? {}}
+      permissionsError={state.permissionsError}
+      permissionRequests={state.permissionRequests}
+      client={client}
+      dispatch={dispatch}
+    />
+  ) : null;
+
   return (
     <AppShell
       connectionBar={
@@ -363,6 +403,7 @@ export default function App() {
           onDisconnect={handleDisconnect}
         />
       }
+      permissionPanel={permissionPanel}
       runPanel={runPanel}
       timelinePanel={timelinePanel}
       tasksPanel={tasksPanel}

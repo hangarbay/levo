@@ -42,6 +42,8 @@ func New(a *app.App, token string) (*Server, error) {
 	mux.HandleFunc("POST /api/runs/{id}/steer", s.auth(s.handleSteer))
 	mux.HandleFunc("GET /api/events", s.auth(s.handleEvents))
 	mux.HandleFunc("GET /api/tasks", s.auth(s.handleTasks))
+	mux.HandleFunc("GET /api/permissions", s.auth(s.handlePermissions))
+	mux.HandleFunc("POST /api/permissions/{name}/request", s.auth(s.handleRequestPermission))
 	mux.HandleFunc("POST /api/tasks/{id}/activate", s.auth(s.handleTaskActivate))
 	mux.HandleFunc("GET /api/memory", s.auth(s.handleMemoryList))
 	mux.HandleFunc("POST /api/memory", s.auth(s.handleMemoryWrite))
@@ -55,7 +57,7 @@ func New(a *app.App, token string) (*Server, error) {
 }
 
 // Handler returns the HTTP handler.
-func (s *Server) Handler() http.Handler { return s.mux }
+func (s *Server) Handler() http.Handler { return cors(s.mux) }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
