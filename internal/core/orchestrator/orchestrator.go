@@ -281,7 +281,7 @@ func (o *Orchestrator) Start(ctx context.Context, cmd domain.RunCommand) (domain
 	}
 	o.bus.RunStarted()
 	if err := o.emit(ctx, runID, domain.EventTaskStarted, map[string]string{
-		"goal": *cmd.Goal, "zone": string(cmd.PrivacyZone.Mode), "task_id": string(taskID),
+		"run_id": string(runID), "goal": *cmd.Goal, "zone": string(cmd.PrivacyZone.Mode), "task_id": string(taskID),
 	}, false, false); err != nil {
 		// The run exists and is paused. The event is preserved in the outbox
 		// and the original Start command is queued right behind it so Flush
@@ -370,7 +370,7 @@ func (o *Orchestrator) Pause(ctx context.Context, cmd domain.RunCommand) error {
 		return err
 	}
 	if st == domain.RunStateNeedsReview {
-		if err := o.emit(ctx, runID, domain.EventPaused, map[string]string{"reason": string(domain.PauseNeedsReview)}, false, false); err != nil {
+		if err := o.emit(ctx, runID, domain.EventPaused, map[string]string{"run_id": string(runID), "reason": string(domain.PauseNeedsReview)}, false, false); err != nil {
 			return err
 		}
 	}
@@ -396,12 +396,25 @@ func (o *Orchestrator) Cancel(ctx context.Context, cmd domain.RunCommand) error 
 	if _, err := o.ctl.Cancel(runID); err != nil {
 		return err
 	}
-	if err := o.emit(ctx, runID, domain.EventRunEnded, map[string]string{"reason": "cancelled"}, true, true); err != nil {
+	if err := o.emit(ctx, runID, domain.EventRunEnded, map[string]string{"run_id": string(runID), "task_id": o.taskIDOf(runID), "reason": "cancelled"}, true, true); err != nil {
 		// RunEnded is preserved in the outbox and the bus still counts the run
 		// as active, so the audit subscriber stays protected until delivery.
 		return err
 	}
 	return o.deliver(ctx, runID, cmd)
+}
+
+// Complete ends a run that reached its goal: the run moves to Ended, RunEnded
+// (reason completed) is delivered through the outbox, and the bus's active-run
+// count is lowered only after that terminal event is delivered.
+func (o *Orchestrator) Complete(ctx context.Context, runID domain.RunId) error {
+	if !o.known(runID) {
+		return runcontrol.ErrUnknownRun
+	}
+	if _, err := o.ctl.End(runID); err != nil {
+		return err
+	}
+	return o.emit(ctx, runID, domain.EventRunEnded, map[string]string{"run_id": string(runID), "task_id": o.taskIDOf(runID), "reason": "completed"}, true, true)
 }
 
 // Resume delegates to run-control. Pending events must be delivered first:
@@ -427,10 +440,19 @@ func (o *Orchestrator) Resume(ctx context.Context, cmd domain.RunCommand) error 
 	if _, err := o.ctl.Resume(runID, cmd.Adjustment); err != nil {
 		return err
 	}
-	if err := o.emit(ctx, runID, domain.EventResumed, map[string]string{}, false, false); err != nil {
+	if err := o.emit(ctx, runID, domain.EventResumed, map[string]string{"run_id": string(runID)}, false, false); err != nil {
 		return err
 	}
 	return o.deliver(ctx, runID, cmd)
+}
+
+func (o *Orchestrator) taskIDOf(runID domain.RunId) string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if r, ok := o.runs[runID]; ok {
+		return string(r.taskID)
+	}
+	return ""
 }
 
 func (o *Orchestrator) known(runID domain.RunId) bool {
