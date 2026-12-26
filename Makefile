@@ -1,20 +1,22 @@
 BINARY := bin/levo
-GO_FILES := $(shell find cmd internal -name '*.go' -not -name '*_test.go')
 VERSION ?= 0.1.0
 TAG := v$(VERSION)
 DIST := dist
 
-.PHONY: all run build test integTest check validate vet fmt fmt-check release dist publish snapshot install site site-build desktop desktop-run desktop-test desktop-build clean
+.PHONY: all build run test integTest check validate vet fmt fmt-check release dist publish snapshot install site site-build clean
 
 all: build
 
 bin:
 	mkdir -p bin
 
-$(BINARY): $(GO_FILES) | bin
-	go build -o $(BINARY) ./cmd/levo
-
-build: $(BINARY)
+# Build the web shell, embed it, and compile the single Wails app binary.
+# Build deps: macOS needs Xcode CLT; Linux needs libgtk-3-dev and libwebkit2gtk-4.1-dev.
+build: | bin
+	cd desktop && ([ -d node_modules ] || npm ci) && npm run build
+	rm -rf internal/surfaces/desktopui/dist
+	cp -R desktop/dist internal/surfaces/desktopui/dist
+	CGO_ENABLED=1 go build -tags "production desktop" -o $(BINARY) ./cmd/levo
 
 run: build
 	./$(BINARY)
@@ -88,21 +90,4 @@ site: site-build
 	python3 -m http.server 8080 --directory _site
 
 clean:
-	rm -rf bin $(DIST) _site
-
-desktop-test:
-	cd desktop && npm ci && npm test
-
-# Build the web assets, embed them, and compile the single Wails desktop binary.
-# Build deps: macOS needs Xcode CLT; Linux needs libgtk-3-dev and libwebkit2gtk-4.1-dev (or gtk4/webkitgtk-6.0).
-desktop-build: | bin
-	cd desktop && ([ -d node_modules ] || npm ci) && npm run build
-	rm -rf internal/surfaces/desktopui/dist
-	cp -R desktop/dist internal/surfaces/desktopui/dist
-	CGO_ENABLED=1 go build -tags "production desktop" -o $(BINARY) ./cmd/levo
-
-# Build the desktop binary and launch the local window.
-desktop-run: desktop-build
-	./$(BINARY) desktop
-
-desktop: desktop-run
+	rm -rf bin $(DIST) _site internal/surfaces/desktopui/dist desktop/dist

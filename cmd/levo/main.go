@@ -1,4 +1,5 @@
-// Command levo is the CLI entry point. Commands: version, serve.
+// Command levo is the app entry point: no arguments opens the desktop window;
+// subcommands are serve and version.
 package main
 
 import (
