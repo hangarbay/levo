@@ -2,20 +2,22 @@
 
 React + TypeScript + Vite UI over the token-protected local Levo API. The
 native app is built with **Wails 3** (Go + system WebView, the same stack used
-by larvyn): `make desktop` compiles the shell assets into the Go binary and
-launches a native window with the API running in-process.
+by larvyn): `make build` compiles the shell assets into the single Go binary and
+`make run` launches the native window with the API running in-process.
 
 ## Build and launch
 
 ```bash
-make desktop
+make build   # compiles bin/levo
+make run     # builds and opens the native window
 ```
 
 This builds the frontend, copies it into the Go embed directory, compiles
 `bin/levo` with `-tags "production desktop"` (Wails native window), and runs
-`levo desktop`. The Wails window loads the shell from the same-origin loopback
-server started by `levo desktop`, so API and SSE traffic need no cross-origin
-setup.
+`bin/levo` with no arguments (the desktop app). The Wails window loads the
+shell from the same-origin loopback server started by the app, so API and SSE
+traffic need no cross-origin setup. `levo serve` is still available in the same
+binary for a headless API server.
 
 Requirements for a native build:
 - macOS: Xcode Command Line Tools (cgo + WKWebView/AppKit)
@@ -31,15 +33,15 @@ cd desktop && npm install && npm run build
 cd .. && rm -rf internal/surfaces/desktopui/dist
 cp -R desktop/dist internal/surfaces/desktopui/dist
 CGO_ENABLED=1 go build -tags "production desktop" -o bin/levo ./cmd/levo
-./bin/levo desktop                    # native Wails window
-./bin/levo desktop --no-browser       # print the URL only (no window)
+./bin/levo                            # native Wails window
+./bin/levo --no-browser               # print the URL only (no window)
 ```
 
 Without the `desktop` tag, `go build ./cmd/levo` still produces a cgo-free
-binary whose `levo desktop` opens the shell in a Chromium app-mode window or
+binary whose default command opens the shell in a Chromium app-mode window or
 the default browser; this is useful for development and headless machines.
 
-`levo desktop` accepts `--addr 127.0.0.1:0` (loopback only, port 0 = free),
+The app accepts `--addr 127.0.0.1:0` (loopback only, port 0 = free),
 `--db` (default: user config dir/levo/desktop.db), `--model-url` (loopback
 OpenAI-compatible endpoint), `--token`, and `--no-browser`. It generates a
 fresh token per launch and hands it to the shell in the URL fragment, which the

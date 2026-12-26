@@ -100,7 +100,7 @@ that enforces it.
 - The local HTTP API accepts cross-origin browser calls only from the Vite dev
   origin (`http://127.0.0.1:5173`); the desktop binary serves the UI and API
   from the same loopback origin and still requires the API token on every
-  request. `levo desktop` binds a loopback address only, uses a fresh per-launch
+  request. The desktop app binds a loopback address only, uses a fresh per-launch
   token, and hands it to the shell in the URL fragment which the shell reads and
   clears immediately.
 - `internal/core` imports only the driver interface; concrete drivers are wired
