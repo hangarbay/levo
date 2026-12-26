@@ -232,19 +232,20 @@ export default function App() {
     async (mode: "overlay" | "composer" | "expanded" | "details") => {
       try {
         await clientRef.current?.setWindowMode(mode);
-      } catch {
-        // Browser fallback has no native window bounds; the view still toggles.
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err : new Error(String(err));
       }
     },
     [],
   );
-  const openDetails = useCallback(() => {
-    setView("details");
-    void setWindowMode("details");
+  // On native windows, the backend shows/hides the matching window. In the
+  // browser fallback, fall back to switching the same document's view.
+  const openDetails = useCallback(async () => {
+    if (await setWindowMode("details")) setView("details");
   }, [setWindowMode]);
-  const showOverlay = useCallback(() => {
-    setView("overlay");
-    void setWindowMode("overlay");
+  const showOverlay = useCallback(async () => {
+    if (await setWindowMode("overlay")) setView("overlay");
   }, [setWindowMode]);
   useEffect(() => {
     if (view !== "overlay") return;

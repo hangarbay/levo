@@ -83,6 +83,7 @@ func desktop(args []string) error {
 	defer ln.Close()
 	baseURL := "http://" + ln.Addr().String()
 	uiURL := baseURL + "/#token=" + url.QueryEscape(*token)
+	detailsURL := baseURL + "/?view=details#token=" + url.QueryEscape(*token)
 	boot, err := json.Marshal(map[string]string{"baseUrl": baseURL, "token": *token})
 	if err != nil {
 		return err
@@ -99,7 +100,7 @@ func desktop(args []string) error {
 		waitForShutdown()
 		return nil
 	}
-	return runDesktopUI(uiURL, windowCtl)
+	return runDesktopUI(uiURL, detailsURL, windowCtl)
 }
 
 func waitForShutdown() {

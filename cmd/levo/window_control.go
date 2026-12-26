@@ -48,6 +48,10 @@ func (c *windowControl) Show(mode string) error {
 		return errors.New("unknown window mode")
 	}
 	c.mu.Lock()
+	if c.mode == mode && c.show != nil {
+		c.mu.Unlock()
+		return nil
+	}
 	show := c.show
 	c.mu.Unlock()
 	if show == nil {
