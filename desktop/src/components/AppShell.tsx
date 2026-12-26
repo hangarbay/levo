@@ -2,9 +2,9 @@ import type { ReactNode } from "react";
 import type { ConnectionStatus } from "../store";
 
 export interface AppShellProps {
-  connectionBar: ReactNode;
-  modelPanel?: ReactNode;
-  permissionPanel?: ReactNode;
+  commandBar: ReactNode;
+  onOpenSetup?: () => void;
+  setupReady?: boolean;
   runPanel: ReactNode;
   timelinePanel: ReactNode;
   tasksPanel: ReactNode;
@@ -24,9 +24,9 @@ const STATUS_LABELS: Record<ConnectionStatus, string> = {
 };
 
 export function AppShell({
-  connectionBar,
-  modelPanel,
-  permissionPanel,
+  commandBar,
+  onOpenSetup,
+  setupReady = true,
   runPanel,
   timelinePanel,
   tasksPanel,
@@ -45,13 +45,23 @@ export function AppShell({
           <b>levo</b>
           <span className="brand-sub">desktop control</span>
         </div>
-        <span className={`conn-pill conn-${connectionStatus}`} data-testid="app-conn-pill">
-          {STATUS_LABELS[connectionStatus]}
-        </span>
+        <div className="topbar-command">{commandBar}</div>
+        <div className="topbar-actions">
+          <span className={`conn-pill conn-${connectionStatus}`} data-testid="app-conn-pill">
+            {STATUS_LABELS[connectionStatus]}
+          </span>
+          {onOpenSetup && (
+            <button
+              className={`btn small setup-button ${setupReady ? "" : "setup-needed"}`}
+              type="button"
+              data-testid="open-setup"
+              onClick={onOpenSetup}
+            >
+              {setupReady ? "Setup" : "Setup needed"}
+            </button>
+          )}
+        </div>
       </header>
-      <div className="connection-slot">{connectionBar}</div>
-      {modelPanel && <div className="setup-slot">{modelPanel}</div>}
-      {permissionPanel && <div className="permission-slot">{permissionPanel}</div>}
       <div className="sr-only" role="status" aria-live="polite" data-testid="app-live">
         {liveMessage ?? ""}
       </div>

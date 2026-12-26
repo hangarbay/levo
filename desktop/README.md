@@ -59,9 +59,17 @@ npm run build    # tsc + vite build → dist/
 Connect to a running `levo serve` (default `http://127.0.0.1:8787`, token from
 `levo serve --token ...`).
 
-## First-run setup
+## First-run setup wizard and command bar
 
-After connecting, the shell shows two guided setup panels:
+On first launch (or whenever setup is incomplete) the shell opens a four-step
+setup wizard: Connect → Model → Permissions → Ready. The wizard is reachable
+anytime from the **Setup** button in the top bar and walks through connecting
+the local Levo service, choosing the model provider (including ChatGPT
+sign-in or a cloud API key), and granting macOS permissions. The main screen
+keeps one task input at the top: it starts a run when no run is active and
+steers the live run otherwise, with Local/Cloud zone selection beside it.
+
+The wizard embeds the guided setup panels:
 
 - **Model setup** (`GET/POST /api/model`): provider dropdown in the order
   OpenAI, Anthropic, Other OpenAI-compatible, then Ollama/local runtime last.

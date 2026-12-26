@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import type { FormEvent } from "react";
 import { errorMessage, LevoClient } from "./api";
 import type { LevoEvent } from "./api";
 import { AppShell } from "./components/AppShell";
 import { BudgetLine } from "./components/BudgetLine";
+import { CommandBar } from "./components/CommandBar";
+import type { RunZone } from "./components/CommandBar";
 import { ConnectionBar } from "./components/ConnectionBar";
 import { ConsentLedger } from "./components/ConsentLedger";
 import { MemoryPanel } from "./components/MemoryPanel";
 import { ModelSetup } from "./components/ModelSetup";
 import { PermissionSetup } from "./components/PermissionSetup";
 import { ReviewCard } from "./components/ReviewCard";
+import { SetupWizard } from "./components/SetupWizard";
 import { TaskList } from "./components/TaskList";
 import { Timeline } from "./components/Timeline";
 import { createInitialState, runBadgeLabel, storeReducer } from "./store";
@@ -173,24 +175,52 @@ export default function App() {
     void handleConnect(boot.baseUrl, boot.token);
   }, [handleConnect]);
 
+  const connected = state.connection.status === "connected";
+  const modelReady = state.model?.reachable === true;
+  const permissions = state.permissions ?? {};
+  const permissionsReady =
+    permissions["accessibility"] === "granted" && permissions["screen-recording"] === "granted";
+  const setupReady = connected && modelReady && permissionsReady;
+  const [wizardOpen, setWizardOpen] = useState(() => desktopBootstrap() === null);
+  const wizardAutoChecked = useRef(false);
+
+  useEffect(() => {
+    if (wizardAutoChecked.current) return;
+    if (state.connection.status === "connected" || state.connection.status === "error") {
+      wizardAutoChecked.current = true;
+      if (!setupReady) setWizardOpen(true);
+    }
+  }, [state.connection.status, setupReady]);
+
+  const activeRun = state.activeRunId ? state.runs[state.activeRunId] : null;
+  const activeRunLive =
+    activeRun !== null && activeRun.state !== "Ended" && activeRun.state !== "Cancelled";
+  const commandMode = !client || !setupReady ? "disabled" : activeRunLive ? "steer" : "run";
+  const submitCommand = () => {
+    const text = prompt.trim();
+    if (text === "") return;
+    if (commandMode === "steer") {
+      void steerRun(text);
+    } else if (commandMode === "run") {
+      void startRun(text);
+    }
+  };
+
   // ---- run controls (start / step / steer) -------------------------------
 
-  const [goal, setGoal] = useState("");
-  const [runZone, setRunZone] = useState<"local" | "cloud">("local");
-  const [steerNote, setSteerNote] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [runZone, setRunZone] = useState<RunZone>("local");
   const [runBusy, setRunBusy] = useState<string | null>(null);
   const pendingCloudTaskRef = useRef<{ goal: string; taskId: string } | null>(null);
 
-  const startRun = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!client || !goal.trim() || runBusy) return;
+  const startRun = async (goalText: string) => {
+    if (!client || !goalText.trim() || runBusy) return;
     setRunBusy("start");
     let taskID: string | undefined;
     if (runZone === "cloud") {
       // Per-task consent: reuse the pending task id until this cloud run
-      // starts, so granting consent and clicking Start again targets the same
+      // starts, so granting consent and clicking Run again targets the same
       // task. Nothing is sent until the user grants consent.
-      const goalText = goal.trim();
       if (pendingCloudTaskRef.current?.goal === goalText) {
         taskID = pendingCloudTaskRef.current.taskId;
       } else {
@@ -200,13 +230,13 @@ export default function App() {
     }
     try {
       const res = await client.startRun({
-        goal: goal.trim(),
+        goal: goalText.trim(),
         zone: runZone,
         ...(taskID ? { task_id: taskID } : {}),
       });
       pendingCloudTaskRef.current = null;
       dispatch({ type: "runs/started", runId: res.run_id });
-      setGoal("");
+      setPrompt("");
       await refreshRun(client, res.run_id);
     } catch (err) {
       dispatch({ type: "runs/commandFailed", runId: "", command: "start", error: errorMessage(err) });
@@ -230,15 +260,14 @@ export default function App() {
     }
   };
 
-  const steerRun = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!client || !state.activeRunId || !steerNote.trim() || runBusy) return;
+  const steerRun = async (note: string) => {
+    if (!client || !state.activeRunId || !note.trim() || runBusy) return;
     const runId = state.activeRunId;
     setRunBusy("steer");
     try {
-      const res = await client.steer(runId, steerNote.trim());
+      const res = await client.steer(runId, note.trim());
       dispatch({ type: "runs/commandSucceeded", runId, command: "steer", status: res.status });
-      setSteerNote("");
+      setPrompt("");
     } catch (err) {
       dispatch({ type: "runs/commandFailed", runId, command: "steer", error: errorMessage(err) });
     } finally {
@@ -274,9 +303,6 @@ export default function App() {
     }
   };
 
-  const activeRun = state.activeRunId ? state.runs[state.activeRunId] : null;
-  const activeRunLive =
-    activeRun !== null && activeRun.state !== "Ended" && activeRun.state !== "Cancelled";
   const nowMs = state.nowMs > 0 ? state.nowMs : Date.now();
   const liveMessage =
     state.reviewState.phase === "pending"
@@ -290,48 +316,6 @@ export default function App() {
   const runPanel = (
     <>
       {!client && <p className="muted">Connect to the Levo server to start and review runs.</p>}
-      {client && (
-        <form className="run-start-form" onSubmit={(e) => void startRun(e)}>
-          <label className="field grow">
-            <span className="sr-only">New run goal</span>
-            <input
-              className="input"
-              data-testid="run-goal"
-              placeholder="Describe a goal, then press Start run"
-              value={goal}
-              onChange={(e) => setGoal(e.target.value)}
-            />
-          </label>
-          <label className="field">
-            <span className="sr-only">Privacy zone</span>
-            <select
-              className="input"
-              data-testid="run-zone"
-              value={runZone}
-              onChange={(e) => setRunZone(e.target.value === "cloud" ? "cloud" : "local")}
-            >
-              <option value="local">Local (on-device)</option>
-              <option value="cloud" disabled={!state.model?.consent_required}>
-                Cloud (asks per-task consent)
-              </option>
-            </select>
-          </label>
-          <button
-            type="submit"
-            className="btn primary"
-            data-testid="run-start"
-            disabled={runBusy !== null || goal.trim() === ""}
-          >
-            Start run
-          </button>
-          {runZone === "cloud" && (
-            <p className="muted small run-zone-note">
-              Cloud run: Levo pauses for per-task consent before any redacted context is sent to{" "}
-              {state.model?.provider_id ?? "the configured provider"}.
-            </p>
-          )}
-        </form>
-      )}
       {client && activeRun && (
         <div className="run-controls" data-testid="run-controls">
           <span className={`badge badge-run`} data-testid="run-state-badge">
@@ -365,27 +349,6 @@ export default function App() {
               </button>
             </>
           )}
-          <form className="steer-form" onSubmit={(e) => void steerRun(e)}>
-            <label className="sr-only" htmlFor="steer-note">
-              Steer note
-            </label>
-            <input
-              id="steer-note"
-              className="input"
-              data-testid="run-steer-note"
-              placeholder="steer: adjust the run's direction"
-              value={steerNote}
-              onChange={(e) => setSteerNote(e.target.value)}
-            />
-            <button
-              type="submit"
-              className="btn small"
-              data-testid="run-steer"
-              disabled={runBusy !== null || steerNote.trim() === ""}
-            >
-              Steer
-            </button>
-          </form>
         </div>
       )}
       {client && activeRun && <ReviewCard client={client} run={activeRun} reviewState={state.reviewState} dispatch={dispatch} nowMs={nowMs} />}
@@ -426,9 +389,22 @@ export default function App() {
     <p className="muted">Memory appears once connected.</p>
   );
 
+  const connectionNode = (
+    <ConnectionBar
+      status={state.connection.status}
+      error={state.connection.error}
+      defaultBaseUrl={state.connection.baseUrl}
+      defaultToken={state.connection.token}
+      onConnect={(baseUrl, token) => void handleConnect(baseUrl, token)}
+      onDisconnect={handleDisconnect}
+    />
+  );
+
   const modelPanel = client ? (
     <ModelSetup model={state.model} error={state.modelError} client={client} dispatch={dispatch} />
-  ) : null;
+  ) : (
+    <p className="muted">Connect to Levo first to configure a model.</p>
+  );
 
   const permissionPanel = client ? (
     <PermissionSetup
@@ -438,29 +414,50 @@ export default function App() {
       client={client}
       dispatch={dispatch}
     />
-  ) : null;
+  ) : (
+    <p className="muted">Connect to Levo first to check permissions.</p>
+  );
+
+  const commandBar = (
+    <CommandBar
+      value={prompt}
+      onChange={setPrompt}
+      onSubmit={submitCommand}
+      mode={commandMode}
+      zone={runZone}
+      onZoneChange={setRunZone}
+      cloudEnabled={state.model?.consent_required === true}
+      busy={runBusy !== null}
+      setupReady={setupReady}
+      onOpenSetup={() => setWizardOpen(true)}
+    />
+  );
 
   return (
-    <AppShell
-      connectionBar={
-        <ConnectionBar
-          status={state.connection.status}
-          error={state.connection.error}
-          defaultBaseUrl={state.connection.baseUrl}
-          defaultToken={state.connection.token}
-          onConnect={(baseUrl, token) => void handleConnect(baseUrl, token)}
-          onDisconnect={handleDisconnect}
-        />
-      }
-      modelPanel={modelPanel}
-      permissionPanel={permissionPanel}
-      runPanel={runPanel}
-      timelinePanel={timelinePanel}
-      tasksPanel={tasksPanel}
-      consentsPanel={consentsPanel}
-      memoryPanel={memoryPanel}
-      connectionStatus={state.connection.status}
-      liveMessage={liveMessage}
-    />
+    <>
+      <AppShell
+        commandBar={commandBar}
+        onOpenSetup={() => setWizardOpen(true)}
+        setupReady={setupReady}
+        runPanel={runPanel}
+        timelinePanel={timelinePanel}
+        tasksPanel={tasksPanel}
+        consentsPanel={consentsPanel}
+        memoryPanel={memoryPanel}
+        connectionStatus={state.connection.status}
+        liveMessage={liveMessage}
+      />
+      <SetupWizard
+        open={wizardOpen}
+        onClose={() => setWizardOpen(false)}
+        connectionStatus={state.connection.status}
+        connected={connected}
+        modelReady={modelReady}
+        permissionsReady={permissionsReady}
+        connectionNode={connectionNode}
+        modelNode={modelPanel}
+        permissionNode={permissionPanel}
+      />
+    </>
   );
 }

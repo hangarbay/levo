@@ -1285,3 +1285,176 @@ select {
 .login-pending a {
   color: var(--lav);
 }
+
+/* ---- top command bar ------------------------------------------------ */
+.app-topbar {
+  height: 64px;
+  gap: 16px;
+}
+
+.topbar-command {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+}
+
+.command-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 720px;
+}
+
+.command-input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+}
+
+.command-zone {
+  width: auto;
+  margin: 0;
+  padding: 9px 8px;
+  border-radius: 10px;
+}
+
+.command-submit {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.setup-button {
+  margin: 0;
+}
+
+.setup-button.setup-needed {
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+
+@media (max-width: 760px) {
+  .brand-sub {
+    display: none;
+  }
+  .app-topbar {
+    padding: 0 10px;
+    gap: 8px;
+  }
+  .command-zone {
+    display: none;
+  }
+}
+
+/* ---- setup wizard --------------------------------------------------- */
+.wizard-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(9, 9, 15, 0.78);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 40px 16px;
+  overflow-y: auto;
+}
+
+.wizard-modal {
+  width: min(920px, 100%);
+  background: var(--base);
+  border: 1px solid var(--surface1);
+  border-radius: var(--radius);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+  padding: 20px;
+}
+
+.wizard-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.wizard-head h2 {
+  margin: 0 0 4px;
+  font-size: 17px;
+}
+
+.wizard-head p {
+  margin: 0;
+}
+
+.wizard-steps {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  margin: 16px 0;
+}
+
+.wizard-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--surface0);
+  background: var(--mantle);
+  color: var(--subtext0);
+  border-radius: 999px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.wizard-step.active {
+  border-color: var(--lav);
+  color: var(--text);
+}
+
+.wizard-step.done .wizard-step-index {
+  color: var(--green);
+}
+
+.wizard-step-index {
+  font-size: 11px;
+  color: var(--overlay0);
+}
+
+.wizard-body {
+  min-height: 180px;
+}
+
+.wizard-step-content .panel {
+  border: none;
+  padding: 0;
+  background: transparent;
+  margin: 0;
+}
+
+.wizard-step-content .connection-bar {
+  margin: 0;
+}
+
+.wizard-summary {
+  margin: 8px 0 12px;
+  padding-left: 20px;
+  color: var(--subtext0);
+}
+
+.wizard-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--surface0);
+}
